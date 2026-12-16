@@ -20,17 +20,11 @@
 package ngsep.alignments;
 
 import ngsep.sequences.UngappedSearchHit;
-import ngsep.math.Distribution;
 
 import java.util.Collections;
-import java.util.LinkedList;
 import java.util.ArrayList;
-import java.util.TreeMap;
-import java.util.HashSet;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 /**
  * 
@@ -81,10 +75,10 @@ public class UngappedSearchHitsClusterBuilder {
 			for(List<UngappedSearchHit> subcluster:subclusters) {
 				if(subcluster.size()<minHits) continue;
 				//List<UngappedSearchHit> selectedHits = collapseAndSelectSortedHits(queryLength, subjectIdx, subjectLength, subcluster);
-				List<UngappedSearchHit> selectedHits = selectHits(queryLength, subjectIdx, subjectLength, subcluster);
-				if(debug) System.err.println("ClustersBuilder. Initial hits: "+subcluster.size()+" Selected hits: " + selectedHits.size() + " --- Minimum Hits: " + minHits);
-				if(selectedHits.size()<minHits) continue;
-				UngappedSearchHitsCluster cluster = new UngappedSearchHitsCluster(queryLength, subjectIdx, subjectLength, selectedHits);
+				UngappedSearchHitsCluster cluster = clusterHitsMaxWeigthPath(queryLength, subjectIdx, subjectLength, subcluster);
+				if(debug) System.err.println("ClustersBuilder. Initial hits: "+subcluster.size()+" Selected hits: " + cluster.getCountKmerHitsCluster() + " --- Minimum Hits: " + minHits);
+				if(cluster.getCountKmerHitsCluster()<minHits) continue;
+				cluster.summarize();
 				cluster.setRawKmerHits(sequenceHits.size());
 				//TODO: Calculate better or remove
 				cluster.setRawKmerHitsSubjectStartSD(1);
@@ -129,12 +123,10 @@ public class UngappedSearchHitsClusterBuilder {
 	 * @param subjectIdx 
 	 * @param subjectLength Lenght of the subject or reference against which the alignment is to 
 	 * be carried out
-	 * @param hits List with the hits between the kmers of the query and the minimizers of the 
-	 * subject
-	 * @return List with the hits selected to carry out the process of aligning the query against 
-	 * the subject
+	 * @param hits List with the hits between the kmers of the query and the minimizers of the subject
+	 * @return UngappedSearchHitsCluster Cluster object with the hits selected to carry out the process of aligning the query against the subject
 	 */
-	private List<UngappedSearchHit> selectHits(int queryLength, int subjectIdx, int subjectLength, List<UngappedSearchHit> hits) {
+	private UngappedSearchHitsCluster clusterHitsMaxWeigthPath(int queryLength, int subjectIdx, int subjectLength, List<UngappedSearchHit> hits) {
 		boolean debug = subjectIdx == idxSubjectDebug && queryLength == queryLengthDebug && hits.size() > 100;
 		// Sort hits by query start, from lowest to highest
 		Collections.sort(hits, (h1, h2) -> Integer.compare(h1.getQueryStart(), h2.getQueryStart()));
@@ -201,7 +193,7 @@ public class UngappedSearchHitsClusterBuilder {
     	Collections.reverse(path);
 
 		// The list with the selected hits is returned in the correct order
-    	return path;
+    	return new UngappedSearchHitsCluster(queryLength, subjectIdx, subjectLength, path);
 	}
 
 	/**
@@ -254,385 +246,7 @@ public class UngappedSearchHitsClusterBuilder {
 		return w1 * w2 - 0.02 * diff;
 	}
 	
-	/**
-	 * 
-	 * @param queryLength
-	 * @param subjectLength
-	 * @param hits sorted by queryidx
-	 * @return
-	 */
-	private List<UngappedSearchHit> collapseAndSelectSortedHits(int queryLength, int subjectIdx, int subjectLength, List<UngappedSearchHit> inputHits) {
-		boolean debug = subjectIdx==idxSubjectDebug && queryLength == queryLengthDebug;
-		if(debug) System.out.println("KmerHitsCluster. Clustering "+inputHits.size()+" hits. Subject idx: "+subjectIdx);
-		
-		double [] stats = calculateStatsEstimatedSubjectStart(inputHits);
-		
-		int median = (int) Math.round(stats[1]);
-		//System.out.println("Sum: "+sum+" sum2: "+sum2);
-		double variance = stats[2];
-		double rawKmerHitsSubjectStartSD = Math.max(1, stats[3]);
-		Distribution dist = new Distribution(-500, 500, 50);
-		Distribution distAbs = new Distribution(0, 500, 1);
-		for(UngappedSearchHit hit:inputHits) {
-			int start = hit.estimateSubjectStart();
-			int distance = start-median;
-			int distanceAbs = Math.abs(distance);
-			if (distanceAbs < 2*rawKmerHitsSubjectStartSD) {
-				dist.processDatapoint(distance);
-				distAbs.processDatapoint(distanceAbs);
-			}
-		}
-		int modeDist = (int) Math.round(dist.getLocalMode(-400, 400));
-		if(Math.abs(modeDist)>=100) median+=(modeDist/2);
-		
-		//System.out.println(subjectStarts);
-		if(debug) dist.printDistributionInt(System.out);
-		int maxDistance = (int) Math.max(distAbs.getAverage(), Math.sqrt(distAbs.getVariance()+1));
-		maxDistance *=5;
-		maxDistance=Math.max(queryLength/40,maxDistance);
-		maxDistance=Math.min(300,maxDistance);
-		maxDistance=Math.max(10,maxDistance);
-		//if(maxDistance<0.01*query.length()) maxDistance*=2;
-		if(debug) System.out.println("KmerHitsCluster. Num hits: "+inputHits.size()+" median: "+median+" average: "+stats[0]+" variance: "+variance+" stdev: "+rawKmerHitsSubjectStartSD+" abs distance avg: "+distAbs.getAverage()+" stdev "+Math.sqrt(distAbs.getVariance())+" max distance: "+maxDistance);
-		//Index hits by query kmer start
-		Map<Integer, List<UngappedSearchHit>> hitsMultiMap = indexByQueryStart(inputHits);
-		if(debug) System.out.println("KmerHitsCluster. Num different kmers: "+hitsMultiMap.size());
-		List<UngappedSearchHit> selectedHits = selectHitsByDistanceWithMedian(hitsMultiMap, median, maxDistance);
-		if(selectedHits.size()<1) { 
-			if(debug) System.err.println("WARN. Empty list of selected hits for subject: "+subjectIdx);
-			return selectedHits;
-		}
-		
-		List<UngappedSearchHit> filteredHits = new ArrayList<UngappedSearchHit>();
-		/*Set<Integer> outliersToRemove =*/ replaceHitsByLocalAgreement(selectedHits, hitsMultiMap, median, maxDistance, queryLength);
-		//if(outliersToRemove.size()>0 && outliersToRemove.size()<0.2*selectedHits.size()) {
-			//for(int i=0;i<selectedHits.size();i++) {
-				//if(!outliersToRemove.contains(i)) filteredHits.add(selectedHits.get(i));
-				//else if (debug) System.out.println("Removing outlier at qpos "+selectedHits.get(i).getQueryStart()+" hit: "+selectedHits.get(i).getSubjectStart());
-				
-			//}
-		//} else filteredHits.addAll(selectedHits);
-		filteredHits.addAll(selectedHits);
-		filteredHits = removeDisorganized (filteredHits, median);
-		if(filteredHits.size()<1) {
-			if(debug) System.err.println("WARN. Empty list of sorted hits for subject: "+subjectIdx+" selected hits: "+selectedHits.size()+" query length: "+queryLength);
-			
-		}
-		return filteredHits;
-	}
-	public static double [] calculateStatsEstimatedSubjectStart(List<UngappedSearchHit> clusterHits) {
-		double sum = 0;
-		int n=0;
-		List<Integer> starts = new ArrayList<>();
-		for(UngappedSearchHit hit:clusterHits) {
-			int start = hit.estimateSubjectStart();
-			starts.add(start);
-			sum+=start;
-			n++;
-		}
-		Collections.sort(starts);
-		double [] answer = {0,0,1,1,0};
-		if(n>0) {
-			answer[0] = sum/n;
-			answer[1] = starts.get(n/2);
-			if(n%2==0) {
-				answer[1] += starts.get(n/2-1);
-				answer[1] /=2;
-			}
-		}
-		if(n>1) {
-			//Better than sum squares because numbers are big
-			double sumd2 = 0;
-			Distribution dist = new Distribution(-500, 500, 50);
-			for(int start:starts) {
-				double d = start-answer[0];
-				dist.processDatapoint(d);
-				sumd2+=d*d;
-			}
-			answer[2] = sumd2/(n-1);
-			//if(answer[2]<0) answer[2]=0;
-			answer[3] = Math.sqrt(answer[2]);
-			int modeDist = (int) Math.round(dist.getLocalMode(-500, 500));
-			answer[4] = modeDist;
-		}
-		return answer;
-	}
 	
-	private Map<Integer, List<UngappedSearchHit>> indexByQueryStart(List<UngappedSearchHit> inputHits) {
-		Map<Integer,List<UngappedSearchHit>> hitsMultiMap = new TreeMap<Integer, List<UngappedSearchHit>>();
-		for(UngappedSearchHit hit:inputHits) {
-			//if (subjectIdx==idxSubjectDebug && queryLength == queryLengthDebug) System.out.println("Next qpos "+hit.getQueryIdx()+" hit: "+hit.getStart()+" kmer: "+hit.getQuery()+ " estq: "+estimateQueryStart(hit)+" - "+estimateQueryEnd(hit)+" estS: "+estimateSubjectStart(hit)+" - "+estimateSubjectEnd(hit));
-			List<UngappedSearchHit> list = hitsMultiMap.computeIfAbsent(hit.getQueryStart(), l -> new ArrayList<UngappedSearchHit>());
-			list.add(hit);
-		}
-		return hitsMultiMap;
-	}
-	private List<UngappedSearchHit> selectHitsByDistanceWithMedian(Map<Integer, List<UngappedSearchHit>> hitsMultiMap, int median, int maxDistance) {
-		List<UngappedSearchHit> selectedHits = new ArrayList<UngappedSearchHit>(hitsMultiMap.size());
-		for(List<UngappedSearchHit> hits:hitsMultiMap.values()) {
-			UngappedSearchHit hit = selectHit(hits, median, maxDistance);
-			if(hit!=null) {
-				//if (debug) System.out.println("Selected hits. Next qpos "+hit.getQueryStart()+" hit: "+hit.getSubjectStart()+" estq: "+hit.estimateQueryStart()+" estS: "+hit.estimateSubjectStart()+" all starts: "+calculateHitStarts(hits));
-				selectedHits.add(hit);
-			}
-		}
-		return selectedHits;
-	}
-
-	private List<Integer> calculateHitStarts(List<UngappedSearchHit> hits) {
-		List<Integer> hitStarts = new ArrayList<Integer>();
-		for(UngappedSearchHit hit2:hits) hitStarts.add(hit2.estimateSubjectStart());
-		return hitStarts;
-	}
-	
-	private UngappedSearchHit selectHit(List<UngappedSearchHit> hits, int median, int maxDistance) {
-		UngappedSearchHit answer = null;
-		int minCost = 0;
-		
-		for(UngappedSearchHit hit:hits) {
-			int estStart = hit.estimateSubjectStart();
-			int distance = Math.abs(estStart-median);
-			int cost = distance;
-			//if(debug && hit.getQueryIdx()==5314) System.out.println("Selecting hit. Next hit: "+hit.getStart()+" distance: "+distance+" max "+maxDistance+" cost: "+cost);
-			if(distance <= maxDistance) {
-				if(answer == null || minCost>cost) {
-					answer = hit;
-					minCost = cost;
-				}
-			}
-		}
-		return answer;
-	}
-	
-	private Set<Integer> replaceHitsByLocalAgreement(List<UngappedSearchHit> selectedHits, Map<Integer, List<UngappedSearchHit>> hitsMultiMap, int median, int maxDistance, int queryLength) {
-		boolean debug = false;
-		//Find trustable site
-		int minHitPos = -1;
-		int minCost = -1;
-		int midPoint = queryLength/2;
-		for(int i=0;i<selectedHits.size();i++) {
-			UngappedSearchHit hit = selectedHits.get(i);
-			int estStart = hit.estimateSubjectStart();
-			int distance = Math.abs(estStart-median);
-			int d2 = Math.abs(hit.getQueryStart()-midPoint);
-			int cost = distance + d2/10;
-			if(minHitPos==-1 || cost<minCost) {
-				minHitPos = i;
-				minCost = cost;
-			}
-		}
-		if(minHitPos==-1) return new HashSet<Integer>();
-		UngappedSearchHit minHit = selectedHits.get(minHitPos);
-		if (debug) System.out.println("Hit closest to median. qpos "+minHit.getQueryStart()+" hit: "+minHit.getSubjectStart()+" cost: "+minCost+" estq: "+minHit.estimateQueryStart()+" estS: "+minHit.estimateSubjectStart());
-		int vicinityEstStart = minHit.estimateSubjectStart();
-		LinkedList<Integer> localValues = new LinkedList<Integer>();
-		localValues.add(vicinityEstStart);
-		Set<Integer> posHitsToRemove = new HashSet<Integer>();
-		for(int i=minHitPos-1;i>=0;i--) {
-			UngappedSearchHit nextHit = selectedHits.get(i);
-			int estStart = nextHit.estimateSubjectStart();
-			if(Math.abs(estStart-vicinityEstStart)> 5) {
-				List<UngappedSearchHit> hits = hitsMultiMap.get(nextHit.getQueryStart());
-				vicinityEstStart = getMedian(localValues);
-				UngappedSearchHit updatedHit = selectHit(hits, vicinityEstStart, 10);
-				if (debug) System.out.println("Trying to replace outlier at qpos "+nextHit.getQueryStart()+" hit: "+nextHit.getSubjectStart()+" ests: "+estStart+" local median: "+vicinityEstStart+" all starts: "+calculateHitStarts(hits));
-				if(updatedHit!=null && updatedHit!=nextHit) {
-					if (debug) System.out.println("Replacing hit. qpos "+updatedHit.getQueryStart()+" hit: "+updatedHit.getSubjectStart()+" estq: "+updatedHit.estimateQueryStart()+" estS: "+updatedHit.estimateSubjectStart());
-					selectedHits.set(i, updatedHit);
-					estStart = updatedHit.estimateSubjectStart();
-				} else {
-					posHitsToRemove.add(i);
-				}
-			} else {
-				vicinityEstStart = estStart;
-			}
-			localValues.add(estStart);
-			if(localValues.size()>10) localValues.removeFirst();
-		}
-		vicinityEstStart = minHit.estimateSubjectStart();
-		localValues.clear();
-		localValues.add(vicinityEstStart);
-		for(int i=minHitPos+1;i<selectedHits.size();i++) {
-			UngappedSearchHit nextHit = selectedHits.get(i);
-			int estStart = nextHit.estimateSubjectStart();
-			if(Math.abs(estStart-vicinityEstStart)> 5) {
-				List<UngappedSearchHit> hits = hitsMultiMap.get(nextHit.getQueryStart());
-				vicinityEstStart = getMedian(localValues);
-				UngappedSearchHit updatedHit = selectHit(hits, vicinityEstStart, 10);
-				if (debug) System.out.println("Trying to replace outlier at qpos "+nextHit.getQueryStart()+" hit: "+nextHit.getSubjectStart()+" ests: "+estStart+" local median: "+vicinityEstStart+" all starts: "+calculateHitStarts(hits));
-				if(updatedHit!=null && updatedHit!=nextHit) {
-					if (debug) System.out.println("Replacing hit. qpos "+updatedHit.getQueryStart()+" hit: "+updatedHit.getSubjectStart()+" estq: "+updatedHit.estimateQueryStart()+" estS: "+updatedHit.estimateSubjectStart());
-					selectedHits.set(i, updatedHit);
-					estStart = updatedHit.estimateSubjectStart();
-				} else {
-					posHitsToRemove.add(i);
-				}
-			} else {
-				vicinityEstStart = estStart;
-			}
-			localValues.add(estStart);
-			if(localValues.size()>10) localValues.removeFirst();
-		}
-		return posHitsToRemove;
-	}
-
-	private int getMedian(LinkedList<Integer> localValues) {
-		ArrayList<Integer> copy = new ArrayList<Integer>(localValues);
-		Collections.sort(copy);
-		return copy.get(copy.size()/2);
-	}
-
-	private List<UngappedSearchHit> removeDisorganized(List<UngappedSearchHit> selectedHits, int median) {
-		boolean debug = false;
-		int n = selectedHits.size();
-		//if(n<=30) return selectSorted(selectedHits, 0, n-1, median);
-		boolean [] vicinityConsistent = new boolean [n];
-		Arrays.fill(vicinityConsistent, false);
-		for(int i=10;i<n-10;i++) {
-			UngappedSearchHit hit = selectedHits.get(i);
-			int start = hit.getSubjectStart();
-			boolean consistent = true;
-			for(int j=i-1;j>=i-10 && consistent;j--) {
-				UngappedSearchHit hit2 = selectedHits.get(j);
-				if(hit2.getSubjectStart()>=start) consistent = false; 
-			}
-			for(int j=i+1;j<=i+10 && consistent;j++) {
-				UngappedSearchHit hit2 = selectedHits.get(j);
-				if(hit2.getSubjectStart()<=start) consistent = false; 
-			}
-			vicinityConsistent[i] = consistent;
-			if(!consistent) {
-				for(int j=i-1;j>=i-10;j--) vicinityConsistent[j] = false;
-				for(int j=i+1;j<=i+10 ;j++) vicinityConsistent[j] = false;
-				i+=10;
-			}
-		}
-		List<UngappedSearchHit> dpSortedHits = new ArrayList<UngappedSearchHit>();
-		double sum = 0;
-		double sum2 = 0;
-		double nS = 0;
-		int i=0;
-		while(i<n) {
-			UngappedSearchHit hit = selectedHits.get(i);
-			if(vicinityConsistent[i]) {
-				//if(debug) System.out.println("Adding consistent hit at "+hit.getQueryIdx());
-				dpSortedHits.add(hit);
-				double s = hit.estimateSubjectStart();
-				sum+=s;
-				sum2+=s*s;
-				nS++;
-				i++;
-			} else {
-				int j;
-				for(j=i+1;j<n && !vicinityConsistent[j];j++);
-				dpSortedHits.addAll(selectSorted(selectedHits,i,j-1,median));
-				i=j;
-			}
-		}
-		//Remove final outliers
-		int n2= dpSortedHits.size();
-		if(debug) System.out.println("Initial hits: "+n+" consistent: "+nS+" dpSorted: "+n2);
-		if(n2<30 || nS < 20) return dpSortedHits;
-		int averageStart = (int) (sum/nS);
-		double variance = Math.max(1, (sum2-sum*sum/nS)/(nS-1));
-		double stdev = Math.sqrt(variance);
-		double maxDistance = Math.max(100, 3*stdev);
-		int countOutliers =0;
-		for(UngappedSearchHit hit:dpSortedHits) {
-			double distance = Math.abs(hit.estimateSubjectStart()-averageStart);
-			if(distance > maxDistance) countOutliers++;
-		}
-		
-		if(debug) System.out.println("Average start: "+averageStart+" stdev: "+stdev+" max distance: "+maxDistance+" outliers: "+countOutliers+" n "+n2+" nconsistent: "+nS);
-		List<UngappedSearchHit> answer = new ArrayList<UngappedSearchHit>(n2);
-		if(countOutliers<0.02*n2) {
-			for(UngappedSearchHit hit:dpSortedHits) {
-				double distance = Math.abs(hit.estimateSubjectStart()-averageStart);
-				if(distance <= maxDistance) answer.add(hit);
-				else if(debug) System.out.println("Removing outlier: "+hit.getQueryStart()+" subject: "+hit.getSubjectStart()+" estimated start: "+hit.estimateSubjectStart());
-			}
-			return answer;
-		}
-		Collections.sort(dpSortedHits,(h1,h2)->Math.abs(h2.estimateSubjectStart()-averageStart)-Math.abs(h1.estimateSubjectStart()-averageStart));
-		//if(debug) System.out.println("Sorted by distance");
-		for (int k=0;k<dpSortedHits.size();k++) {
-			UngappedSearchHit hit = dpSortedHits.get(k);
-			double distance = Math.abs(hit.estimateSubjectStart()-averageStart);
-			if(distance <= maxDistance || k>=0.02*n2) answer.add(hit);
-			else if(debug) System.out.println("Removing outlier after sorting: "+hit.getQueryStart()+" subject: "+hit.getSubjectStart()+" estimated start: "+hit.estimateSubjectStart());
-		}
-		Collections.sort(answer,(h1,h2)->h1.getQueryStart()-h2.getQueryStart());
-		return answer;
-	}
-
-
-	private List<UngappedSearchHit> selectSorted(List<UngappedSearchHit> selectedHits, int first, int last, int median) {
-		//if(debug) System.out.println("DP Sorting hits from "+first+" to "+last+" median start: "+median);
-		//Check sorted first
-		List<UngappedSearchHit> regionHits = new ArrayList<UngappedSearchHit>(last-first+1);
-		int lastStartSubject = -1;
-		int lastStartQuery = -1;
-		boolean sortedSubject = true;
-		boolean sortedQuery = true;
-		for(int i=first;i<=last;i++) {
-			UngappedSearchHit hit = selectedHits.get(i);
-			regionHits.add(hit);
-			int startS = hit.getSubjectStart();
-			if(lastStartSubject>=startS) sortedSubject = false;
-			lastStartSubject = startS;
-			int startQ = hit.getQueryStart();
-			if(lastStartQuery>=startQ) sortedQuery = false;
-			lastStartQuery = startQ;
-		}
-		if(!sortedQuery) {
-			System.err.println("WARN. Disorganized query hits list");
-			Collections.sort(regionHits,(h1,h2)->h1.getQueryStart()-h2.getQueryStart());
-			
-		} else if (sortedSubject) return regionHits;
-		List<UngappedSearchHit> regionHitsBySubject = new ArrayList<UngappedSearchHit>();
-		regionHitsBySubject.addAll(regionHits);
-		Collections.sort(regionHitsBySubject,(h1,h2)->h1.getSubjectStart()-h2.getSubjectStart());
-		int n = regionHits.size();
-		//Dynamic programming to select the best organized subset
-		int [][] scores = new int [n+1][n+1];
-		for(int i=0;i<=n;i++) {
-			for(int j=0;j<=n;j++) {
-				if(i==0 || j==0) scores[i][j] = 0;
-				else {
-					UngappedSearchHit hit1 = regionHits.get(i-1);
-					UngappedSearchHit hit2 = regionHitsBySubject.get(j-1);
-					if(hit1==hit2) scores[i][j] = calculateScore(hit1,median) + scores[i-1][j-1];
-					else scores[i][j] = Math.max(scores[i-1][j], scores[i][j-1]);
-				}
-			}
-			 
-		}
-		//if(debug) printMatrix(scores);
-		List<UngappedSearchHit> answer = new ArrayList<UngappedSearchHit>();
-		int i= n;
-		int j = n;
-		while(i>0 && j>0) {
-			UngappedSearchHit hit1 = regionHits.get(i-1);
-			UngappedSearchHit hit2 = regionHitsBySubject.get(j-1);
-			if(hit1==hit2) {
-				//if(debug) System.out.println("Added DP sorted hit at "+hit1.getQueryIdx());
-				answer.add(hit1);
-				i--;
-				j--;
-			} else if (scores[i][j] == scores[i-1][j]) i--;
-			else j--;
-		}
-		Collections.reverse(answer);
-		return answer;
-	}
-	private int calculateScore(UngappedSearchHit hit, int median) {
-		/*int start = estimateSubjectStart(hit);
-		int distance = Math.abs(start-median);
-		int score = (int) (1000*Math.max(0, 1-((double)distance)/1000.0));
-		if(debug) System.out.println("Score for hit: "+hit.getQueryIdx()+" "+score+" start. "+start+" distance: "+distance);
-		return score;*/
-		return 1;
-	}
 	public void printMatrix(int[][] scores) {
 		for(int i=0;i<scores.length;i++) {
 			for(int j=0;j<scores[i].length;j++) {

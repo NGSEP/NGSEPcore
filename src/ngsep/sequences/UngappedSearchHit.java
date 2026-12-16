@@ -82,7 +82,16 @@ public class UngappedSearchHit {
 	public int estimateSubjectStart() {
 		return getSubjectStart() - getQueryStart();
 	}
+	
+	public int estimateSubjectEnd(int queryLength) {
+		return getSubjectStart()+(queryLength-getQueryStart());
+	}
+	
 	public int estimateQueryStart() {
 		return getQueryStart() - getSubjectStart();
+	}
+	
+	public int estimateQueryEnd(int subjectLength) {
+		return getQueryStart()+(subjectLength-getSubjectStart());
 	}
 }

@@ -35,11 +35,12 @@ import ngsep.sequences.UngappedSearchHit;
 public class UngappedSearchHitsCluster {
 
 	private int queryLength;
-	//private int kmerLength;
 	//Map indexed by query start
 	private Map<Integer,UngappedSearchHit> hitsMap=new TreeMap<Integer, UngappedSearchHit>();
 	private int subjectIdx;
 	private int subjectLength;
+	private double score;
+	
 	private int subjectPredictedStart;
 	private int subjectPredictedEnd;
 	private int queryPredictedStart;
@@ -73,12 +74,12 @@ public class UngappedSearchHitsCluster {
 		boolean initialized = false;
 		for(UngappedSearchHit hit:hits) {
 			if(!initialized) {
-				subjectPredictedStart = estimateSubjectStart(hit);
-				subjectPredictedEnd = estimateSubjectEnd(hit);
+				subjectPredictedStart = hit.estimateSubjectStart();
+				subjectPredictedEnd = hit.estimateSubjectEnd(queryLength);
 				subjectEvidenceStart = hit.getSubjectStart();
 				subjectEvidenceEnd = subjectEvidenceStart+hit.getHitLength();
-				queryPredictedStart = estimateQueryStart(hit);
-				queryPredictedEnd = estimateQueryEnd(hit);
+				queryPredictedStart = hit.estimateQueryStart();
+				queryPredictedEnd = hit.estimateQueryEnd(subjectLength);
 				queryEvidenceStart = hit.getQueryStart();
 				queryEvidenceEnd = hit.getQueryStart() + hit.getHitLength();
 				initialized = true;
@@ -86,7 +87,6 @@ public class UngappedSearchHitsCluster {
 			addHit(hit);
 			//if(hits.size()==534) System.out.println("UngappedSeaarchHitsCluster. Added hit: "+hit.getQueryStart()+" "+hit.getSubjectStart()+" subjectPredicted: "+estimateSubjectStart(hit)+" "+estimateSubjectEnd(hit));
 		}
-		summarize();
 	}
 
 	
@@ -96,12 +96,12 @@ public class UngappedSearchHitsCluster {
 		this.subjectIdx = subjectIdx;
 		this.subjectLength = subjectLength;
 		int kmerQueryStart = kmerHit.getQueryStart();
-		subjectPredictedStart = estimateSubjectStart(kmerHit);
-		subjectPredictedEnd = estimateSubjectEnd(kmerHit);
+		subjectPredictedStart = kmerHit.estimateSubjectStart();
+		subjectPredictedEnd = kmerHit.estimateSubjectEnd(queryLength);
 		subjectEvidenceStart = kmerHit.getSubjectStart();
 		subjectEvidenceEnd = subjectEvidenceStart+kmerHit.getHitLength();
-		queryPredictedStart = estimateQueryStart(kmerHit);
-		queryPredictedEnd = estimateQueryEnd(kmerHit);
+		queryPredictedStart = kmerHit.estimateQueryStart();
+		queryPredictedEnd = kmerHit.estimateQueryEnd(subjectLength);
 		queryEvidenceStart = kmerQueryStart;
 		queryEvidenceEnd = kmerQueryStart + kmerHit.getHitLength();
 		hitsMap.put(kmerQueryStart, kmerHit);
@@ -111,15 +111,15 @@ public class UngappedSearchHitsCluster {
 	
 	private void addHit(UngappedSearchHit hit) {
 		hitsMap.put(hit.getQueryStart(), hit);
-		int estStart = estimateSubjectStart(hit);
-		int estEnd = estimateSubjectEnd(hit);
+		int estStart = hit.estimateSubjectStart();
+		int estEnd = hit.estimateSubjectEnd(queryLength);
 		if(estStart!=subjectPredictedStart || estEnd!=subjectPredictedEnd) allConsistent = false;
 		subjectPredictedStart = Math.min(subjectPredictedStart, estStart);
 		subjectPredictedEnd = Math.max(subjectPredictedEnd, estEnd);
 		subjectEvidenceStart = Math.min(subjectEvidenceStart, hit.getSubjectStart());
 		subjectEvidenceEnd = Math.max(subjectEvidenceEnd, hit.getSubjectStart()+hit.getHitLength());
-		queryPredictedStart = Math.min(queryPredictedStart, estimateQueryStart(hit));
-		queryPredictedEnd = Math.max(queryPredictedEnd, estimateQueryEnd(hit));
+		queryPredictedStart = Math.min(queryPredictedStart, hit.estimateQueryStart());
+		queryPredictedEnd = Math.max(queryPredictedEnd, hit.estimateQueryEnd(subjectLength));
 		queryEvidenceStart = Math.min(queryEvidenceStart, hit.getQueryStart());
 		queryEvidenceEnd = Math.max(queryEvidenceEnd, hit.getQueryStart() + hit.getHitLength());
 		if(queryEvidenceStart==0) firstKmerPresent = true;
@@ -127,8 +127,8 @@ public class UngappedSearchHitsCluster {
 	}
 	
 	public boolean addKmerHit(UngappedSearchHit kmerHit, int toleranceChange) {
-		int estStart = estimateSubjectStart(kmerHit);
-		int estEnd = estimateSubjectEnd(kmerHit);
+		int estStart = kmerHit.estimateSubjectStart();
+		int estEnd = kmerHit.estimateSubjectEnd(queryLength);
 		//if (kmerHit.getSubjectStart()<100000) System.out.println("Hit with idx: "+kmerHit.getQueryStart()+" Previous coords: "+subjectPredictedStart+"-"+subjectPredictedEnd+" next cords: "+estStart+"-"+estEnd);
 		if(subjectPredictedStart > estEnd || subjectPredictedEnd < estStart) return false;
 		if(toleranceChange>0 && Math.abs(subjectPredictedStart-estStart)>toleranceChange) return false;
@@ -136,23 +136,6 @@ public class UngappedSearchHitsCluster {
 		addHit(kmerHit);
 		return true;
 	}
-	
-	private int estimateSubjectStart(UngappedSearchHit hit) {
-		return hit.getSubjectStart() - hit.getQueryStart();
-	}
-
-	private int estimateSubjectEnd(UngappedSearchHit hit) {
-		return hit.getSubjectStart()+(queryLength-hit.getQueryStart());
-	}
-	
-	private int estimateQueryStart(UngappedSearchHit hit) {
-		return hit.getQueryStart() - hit.getSubjectStart();
-	}
-
-	private int estimateQueryEnd(UngappedSearchHit hit) {
-		return hit.getQueryStart()+(subjectLength-hit.getSubjectStart());
-	}
-
 	
 	public void summarize() {
 		weightedCount = 0;
@@ -176,7 +159,7 @@ public class UngappedSearchHitsCluster {
 		double sum2=0;
 		int n = hits.size();
 		for(UngappedSearchHit hit:hits) {
-			int start = estimateSubjectStart(hit);
+			int start = hit.estimateSubjectStart();
 			sum+=start;
 			sum2+=(start*start);
 		}
@@ -224,7 +207,7 @@ public class UngappedSearchHitsCluster {
 			UngappedSearchHit hit = hits.get(i);
 			double weight = ((double)(n-i))/n;
 			weightSum += weight;
-			totalSumSubject += weight*estimateSubjectStart(hit);
+			totalSumSubject += weight*hit.estimateSubjectStart();
 		}
 		subjectPredictedStart = (int) Math.round(totalSumSubject / weightSum);
 	}
@@ -236,7 +219,7 @@ public class UngappedSearchHitsCluster {
 			UngappedSearchHit hit = hits.get(i);
 			double weight = ((double)(n-i))/n;
 			weightSum += weight;
-			totalSumQuery += weight*estimateQueryStart(hit);
+			totalSumQuery += weight*hit.estimateQueryStart();
 			//if (sequenceIdx==idxSubjectDebug && query.length() == queryLengthDebug) System.out.println("Next qpos "+hit.getQueryIdx()+" hit: "+hit.getStart()+" estqStart: "+estimateQueryStart(hit)+" weight: "+weight+" sum: "+totalSumQuery);
 		}
 		queryPredictedStart = (int) Math.round(totalSumQuery / weightSum);
@@ -253,7 +236,7 @@ public class UngappedSearchHitsCluster {
 			UngappedSearchHit hit = hits.get(i);
 			double weight = ((double)(i+1))/n;
 			weightSum += weight;
-			totalSumSubject += weight*estimateSubjectEnd(hit);
+			totalSumSubject += weight*hit.estimateSubjectEnd(queryLength);
 		}
 		subjectPredictedEnd = (int) Math.round(totalSumSubject / weightSum);
 	}
@@ -265,7 +248,7 @@ public class UngappedSearchHitsCluster {
 			UngappedSearchHit hit = hits.get(i);
 			double weight = ((double)(i+1))/n;
 			weightSum += weight;
-			totalSumQuery += weight*estimateQueryEnd(hit);
+			totalSumQuery += weight*hit.estimateQueryEnd(subjectLength);
 			//if (sequenceIdx==idxSubjectDebug && query.length() == queryLengthDebug) System.out.println("Next qpos "+hit.getQueryIdx()+" hit: "+hit.getStart()+" estqEnd: "+estimateQueryEnd(hit)+" weight: "+weight+" sum: "+totalSumQuery);
 		}
 		queryPredictedEnd = (int) Math.round(totalSumQuery / weightSum);
@@ -274,11 +257,12 @@ public class UngappedSearchHitsCluster {
 		//if (n>100 && d>=50) System.out.println("WARN: Predicted end "+queryPredictedEnd+" for cluster to subject: "+sequenceIdx+" much smaller than evidence: "+queryEvidenceEnd+" query length: "+query.length());
 	}
 	
+	
 	private int estimateOverlap(UngappedSearchHit hit) {
-		int start = estimateSubjectStart(hit);
-		int end = estimateSubjectEnd(hit);
-		int qS = estimateQueryStart(hit);
-		int qE = estimateQueryEnd(hit);
+		int start = hit.estimateSubjectStart();
+		int end = hit.estimateSubjectEnd(queryLength);
+		int qS = hit.estimateQueryStart();
+		int qE = hit.estimateQueryEnd(subjectLength);
 		int overlap = Math.min(queryLength, subjectLength);
 		overlap = Math.min(overlap, subjectLength-start);
 		overlap = Math.min(overlap, end);
@@ -293,6 +277,14 @@ public class UngappedSearchHitsCluster {
 	 */
 	public int getSubjectIdx() {
 		return subjectIdx;
+	}
+	
+	public double getScore() {
+		return score;
+	}
+
+	public void setScore(double score) {
+		this.score = score;
 	}
 
 	public int getSubjectPredictedStart() {

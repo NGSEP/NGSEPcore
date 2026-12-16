@@ -105,10 +105,10 @@ public class SingleReadsAligner {
 		String reverseComplement =  DNAMaskedSequence.getReverseComplement(readSeq).toString();
 		//Filter clusters together for forward and reverse
 		List<UngappedSearchHitsCluster> clustersF = hitClustersFinder.findHitClusters(readSeq);
-		double maxCount = summarize(clustersF);
+		double maxCount = calculateMaxCount(clustersF);
 		if (debug) System.out.println("Read: "+read.getName()+" Forward clusters: "+clustersF.size()+" max count F: "+maxCount);
 		List<UngappedSearchHitsCluster> clustersR = hitClustersFinder.findHitClusters(reverseComplement);
-		double maxCountR = summarize(clustersR);
+		double maxCountR = calculateMaxCount(clustersR);
 		if (debug) System.out.println("Read: "+read.getName()+" Reverse clusters: "+clustersR.size()+" max count R: "+maxCountR);
 		maxCount = Math.max(maxCount, maxCountR);
 		double limitCount = Math.max(minClusterKmersCount, minProportionBestCount*maxCount);
@@ -158,12 +158,11 @@ public class SingleReadsAligner {
 		return answer;
 	}
 	
-	private double summarize(List<UngappedSearchHitsCluster> clusters) {
+	private double calculateMaxCount(List<UngappedSearchHitsCluster> clusters) {
 		double maxCount = 0;
 		for (UngappedSearchHitsCluster cluster:clusters) {
-			cluster.summarize();
 			maxCount = Math.max(maxCount,cluster.getCountKmerHitsCluster());
-			//System.out.println("Summarizing clusters. Next cluster "+cluster.getSubjectIdx()+": "+cluster.getSubjectPredictedStart()+" "+cluster.getSubjectPredictedEnd()+" evidence: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hits: "+cluster.getNumDifferentKmers()+" count: "+cluster.getWeightedCount()+" maxCount: "+maxCount);
+			//System.out.println("Calculating max count clusters. Next cluster "+cluster.getSubjectIdx()+": "+cluster.getSubjectPredictedStart()+" "+cluster.getSubjectPredictedEnd()+" evidence: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hits: "+cluster.getNumDifferentKmers()+" count: "+cluster.getWeightedCount()+" maxCount: "+maxCount);
 		}
 		return maxCount;
 	}

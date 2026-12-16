@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import ngsep.math.Distribution;
 import ngsep.sequences.UngappedSearchHit;
 
 public class UngappedSearchHitClusteringAlgorithmKmeansLike implements UngappedSearchHitClusteringAlgorithm {
@@ -66,7 +67,7 @@ public class UngappedSearchHitClusteringAlgorithmKmeansLike implements UngappedS
 		Set<Integer> answer = new HashSet<>();
 		for(int i=0;i<sortedClusters.size() && i<maxClusters;i++) {
 			List<UngappedSearchHit> cluster = sortedClusters.get(i);
-			double [] stats = UngappedSearchHitsClusterBuilder.calculateStatsEstimatedSubjectStart(cluster);
+			double [] stats = calculateStatsEstimatedSubjectStart(cluster);
 			int avg = (int) Math.round(stats[0]);
 			int modeDiff = (int) stats[4];
 			if(useModeDiff && Math.abs(modeDiff)>100) {
@@ -74,6 +75,43 @@ public class UngappedSearchHitClusteringAlgorithmKmeansLike implements UngappedS
 			} else {
 				answer.add(avg);
 			}
+		}
+		return answer;
+	}
+	private static double [] calculateStatsEstimatedSubjectStart(List<UngappedSearchHit> clusterHits) {
+		double sum = 0;
+		int n=0;
+		List<Integer> starts = new ArrayList<>();
+		for(UngappedSearchHit hit:clusterHits) {
+			int start = hit.estimateSubjectStart();
+			starts.add(start);
+			sum+=start;
+			n++;
+		}
+		Collections.sort(starts);
+		double [] answer = {0,0,1,1,0};
+		if(n>0) {
+			answer[0] = sum/n;
+			answer[1] = starts.get(n/2);
+			if(n%2==0) {
+				answer[1] += starts.get(n/2-1);
+				answer[1] /=2;
+			}
+		}
+		if(n>1) {
+			//Better than sum squares because numbers are big
+			double sumd2 = 0;
+			Distribution dist = new Distribution(-500, 500, 50);
+			for(int start:starts) {
+				double d = start-answer[0];
+				dist.processDatapoint(d);
+				sumd2+=d*d;
+			}
+			answer[2] = sumd2/(n-1);
+			//if(answer[2]<0) answer[2]=0;
+			answer[3] = Math.sqrt(answer[2]);
+			int modeDist = (int) Math.round(dist.getLocalMode(-500, 500));
+			answer[4] = modeDist;
 		}
 		return answer;
 	}
@@ -114,7 +152,7 @@ public class UngappedSearchHitClusteringAlgorithmKmeansLike implements UngappedS
 	}
 	private void printHitsByBin(Map<Integer, List<UngappedSearchHit>> hitsByBin) {
 		for(Map.Entry<Integer, List<UngappedSearchHit>> entry:hitsByBin.entrySet()) {
-			double [] stats = UngappedSearchHitsClusterBuilder.calculateStatsEstimatedSubjectStart(entry.getValue());
+			double [] stats = calculateStatsEstimatedSubjectStart(entry.getValue());
 			System.out.println("Start: "+entry.getKey()+" size: "+entry.getValue().size()+" stats: "+stats[0]+" "+stats[1]+" "+stats[3]);
 		}
 	}
