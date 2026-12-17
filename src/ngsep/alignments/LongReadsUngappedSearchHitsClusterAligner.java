@@ -308,7 +308,13 @@ public class LongReadsUngappedSearchHitsClusterAligner implements UngappedSearch
 		int maxLength = Math.max(ql, sl);
 		if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Aligning segment of length "+ql+" of query to segment with length "+sl+" of subject \n"+queryStr+"\n"+subjectStr);
 		PairwiseAlignment alignment = null;
-		if(minLength<6 && maxLength>=minLength+11 && type == 1) {
+		if(type == 0 && subjectStr.endsWith(queryStr)) {
+			alignment = (new PairwiseAlignerNaive(true)).calculateAlignment(queryStr, subjectStr);
+		}
+		if(type == 2 && subjectStr.startsWith(queryStr)) {
+			alignment = (new PairwiseAlignerNaive(false)).calculateAlignment(queryStr, subjectStr);
+		}
+		if(minLength<6 && maxLength>=minLength+11 && type ==1) {
 			//Try to find a (quasi) perfect match
 			if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Trying substring alignment");
 			alignment = (new PairwiseAlignerSubstring()).calculateAlignment(queryStr, subjectStr);
@@ -316,14 +322,6 @@ public class LongReadsUngappedSearchHitsClusterAligner implements UngappedSearch
 		if(alignment==null && minLength<0.1*maxLength) {
 			if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Very large difference between segments. Trying naive alignment");
 			alignment = (new PairwiseAlignerNaive(type==0)).calculateAlignment(queryStr, subjectStr);
-		}
-		if(alignment==null && maxLength < 50) {
-			//Trying single gap alignment for short sequencs
-			if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Null alignment. Trying single gap alignment short sequences. Lengths: "+maxLength+" "+minLength);
-			alignment = (new PairwiseAlignerSimpleGap().calculateAlignment(queryStr, subjectStr));
-			double mismatchesAln = alignment.getMismatches();
-			if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Single gap alignment done. Num mismatches: "+mismatchesAln);
-			if(mismatchesAln>0.3*minLength) alignment = null;
 		}
 		if(alignment==null && maxLength < minLength+11 ) {
 			//Try first with banded alignment if lengths are close
@@ -346,7 +344,7 @@ public class LongReadsUngappedSearchHitsClusterAligner implements UngappedSearch
 					mismatchesAln-=nt;
 				}
 				if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Banded alignment done. Alignment\n"+alignment.getAlignedSequence1()+"\n"+alignment.getAlignedSequence2()+"\nNum mismatches: "+mismatchesAln);
-				if(mismatchesAln>0.2*minLength) alignment = null;
+				if(mismatchesAln>0.5*alignerB.getBand() && mismatchesAln>0.2*minLength) alignment = null;
 			}
 		}
 		if(alignment==null) {
