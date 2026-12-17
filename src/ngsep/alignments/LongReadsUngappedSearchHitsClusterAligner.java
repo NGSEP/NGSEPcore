@@ -123,13 +123,15 @@ public class LongReadsUngappedSearchHitsClusterAligner implements UngappedSearch
 						int trimmedBP = alignedFragments[0].length()-trimmedAln[0].length();
 						if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Aligned fragments: \n"+alignedFragments[0]+"\n"+alignedFragments[1]+"\ntrimmed bp: "+trimmedBP);
 						alignedFragments = trimmedAln;
-						alignmentEncoding.addAll(ReadAlignment.encodePairwiseAlignment(alignedFragments));
-						double mismatchesSegment = hamming.calculateDistance(alignedFragments[0], alignedFragments[1]); 
-						numMismatches+=mismatchesSegment;
-						if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Aligned and trimmed fragments: \n"+alignedFragments[0]+"\n"+alignedFragments[1]+"\nSegment mismatches: "+mismatchesSegment+" total mismatches: "+numMismatches);
-						startAligned = true;
-						queryStart=0;
-						alnStart = possibleAlnStart+trimmedBP;
+						double mismatchesSegment = hamming.calculateDistance(alignedFragments[0], alignedFragments[1]);
+						if(mismatchesSegment<5 || mismatchesSegment<0.3*queryStr.length()) {
+							alignmentEncoding.addAll(ReadAlignment.encodePairwiseAlignment(alignedFragments));
+							numMismatches+=mismatchesSegment;
+							if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Aligned and trimmed fragments: \n"+alignedFragments[0]+"\n"+alignedFragments[1]+"\nSegment mismatches: "+mismatchesSegment+" total mismatches: "+numMismatches);
+							startAligned = true;
+							queryStart=0;
+							alnStart = possibleAlnStart+trimmedBP;
+						}
 					}
 					
 				} 
@@ -233,12 +235,15 @@ public class LongReadsUngappedSearchHitsClusterAligner implements UngappedSearch
 					int trimmedBP = alignedFragments[0].length()-trimmedAlignedFragments[0].length();
 					if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Aligned end fragments: \n"+alignedFragments[0]+"\n"+alignedFragments[1]+"\ntrimmed bp: "+trimmedBP+" Last bp1: "+alignedFragments[0].substring(alignedFragments[0].length()-10)+" lastbp2: "+alignedFragments[1].substring(alignedFragments[1].length()-10));
 					alignedFragments = trimmedAlignedFragments;
-					alignmentEncoding.addAll(ReadAlignment.encodePairwiseAlignment(alignedFragments));
-					double mismatchesSegment = hamming.calculateDistance(alignedFragments[0], alignedFragments[1]); 
-					numMismatches+=mismatchesSegment;
-					alnEnd = end-numUnalignedEndSubject-trimmedBP;
-					if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Aligned and trimmed end fragments: \n"+alignedFragments[0]+"\n"+alignedFragments[1]+"\nSegment mismatches: "+mismatchesSegment+" total mismatches: "+numMismatches+" aln end: "+alnEnd);
-					endAligned = true;
+					double mismatchesSegment = hamming.calculateDistance(alignedFragments[0], alignedFragments[1]);
+					if(mismatchesSegment<5 || mismatchesSegment<0.3*queryStr.length()) {
+						alignmentEncoding.addAll(ReadAlignment.encodePairwiseAlignment(alignedFragments)); 
+						numMismatches+=mismatchesSegment;
+						alnEnd = end-numUnalignedEndSubject-trimmedBP;
+						if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Aligned and trimmed end fragments: \n"+alignedFragments[0]+"\n"+alignedFragments[1]+"\nSegment mismatches: "+mismatchesSegment+" total mismatches: "+numMismatches+" aln end: "+alnEnd);
+						endAligned = true;
+					}
+					
 				}	
 			}
 		}
