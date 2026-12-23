@@ -834,19 +834,17 @@ public class ReadAlignment implements GenomicRegion {
 		int currentRefPos = first;
 		int currentReadPos = 0;
 		for(int i=0;i<alignment.length;i++) {
-			int nextReferencePos=0;
-			for(;indexInput<referencePositions.size();indexInput++) {
-				nextReferencePos = referencePositions.get(indexInput);
-				if(nextReferencePos>=currentRefPos) break;
-			}
-			if(indexInput<referencePositions.size()) return answer;
 			int length = getOperationLength(alignment[i]);
 			boolean cRef = consumesReferenceBases(alignment[i]);
 			boolean cRead = consumesReadBases(alignment[i]);
 			if(cRef && cRead) {
-				if(currentRefPos+length>nextReferencePos) {
-					int nextReadPos = currentReadPos + nextReferencePos-currentRefPos;
-					if(nextReadPos < readLength) answer.put(nextReferencePos,nextReadPos);
+				for(;indexInput<referencePositions.size();indexInput++) {
+					int nextReferencePos = referencePositions.get(indexInput);
+					if(nextReferencePos>currentRefPos+length) break;
+					if(nextReferencePos>=currentRefPos) {
+						int nextReadPos = currentReadPos + nextReferencePos-currentRefPos;
+						if(nextReadPos < readLength) answer.put(nextReferencePos,nextReadPos);
+					}
 				}
 			}
 			if(cRef) {

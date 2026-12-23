@@ -136,8 +136,8 @@ public class AlignmentBasedIndelErrorsCorrector {
 				selectedPathsQS.add(new QualifiedSequence(sequenceName,path.getConsensus()));
 				long usedMemory = (runtime.totalMemory()-runtime.freeMemory())/1000000;
 				log.info("AlignmentBasedIndelErrorsCorrector. Correcting errors for reads aligned to path: "+path.getPathId()+" length: "+path.getPathLength()+" Memory (Mbp): "+usedMemory);
-				List<CalledGenomicVariant> pathIndels = aligner.callIndels(path.getConsensus(), selectedAlns, 2);
-				//List<CalledGenomicVariant> pathIndels = callIndels(sequenceName, path.getConsensus(), selectedAlns);
+				//List<CalledGenomicVariant> pathIndels = aligner.callIndels(path.getConsensus(), selectedAlns, 2);
+				List<CalledGenomicVariant> pathIndels = callIndels(sequenceName, path.getConsensus(), selectedAlns);
 				usedMemory = (runtime.totalMemory()-runtime.freeMemory())/1000000;
 				log.info("AlignmentBasedIndelErrorsCorrector. Called indels in path: "+path.getPathId()+": "+pathIndels.size()+" Memory (Mbp): "+usedMemory);
 				Collections.sort(pathIndels,GenomicRegionPositionComparator.getInstance());
@@ -234,19 +234,20 @@ public class AlignmentBasedIndelErrorsCorrector {
 			CalledGenomicVariant calledIndel = indels.get(j);
 			referencePositionsCalledIndels.add(calledIndel.getFirst());
 			referencePositionsCalledIndels.add(calledIndel.getLast());
+			if(readId == debugIdx) System.out.println("Next indel call: "+calledIndel.getFirst()+"-"+calledIndel.getLast()+" "+calledIndel.getType()+" total pos: "+referencePositionsCalledIndels.size());
 			if (calledIndel.getLast()>aln.getLast()) break;
 		}
 		Map<Integer,Integer> refToReadMap = aln.getAlignedReadPositions(referencePositionsCalledIndels);
-		//System.out.println("Read "+readId+" step 1");
+		if(readId == debugIdx) System.out.println("Ref to read map called indels: "+refToReadMap);
 		String alignedRead = aln.getReadCharacters().toString();
 		StringBuilder correctedRead = new StringBuilder(alignedRead.length());
-		Map<Integer,GenomicVariant> calls = aln.getIndelCallsByAlignedReadPos();
-		if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. Correcting read: "+readId+" indel calls: "+calls.size()+" aln: "+aln);
+		Map<Integer,GenomicVariant> callsRead = aln.getIndelCallsByAlignedReadPos();
+		if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. Correcting read: "+readId+" consensus indel calls: "+refToReadMap.size()+" read indel calls: "+callsRead.size()+" aln: "+aln);
 		int nextPos = 0;
 		int lastRef = 0;
 		//Case for alignment without indels
-		if(calls == null) calls = new HashMap<Integer, GenomicVariant>();
-		for(Map.Entry<Integer, GenomicVariant> entry:calls.entrySet()) {
+		if(callsRead == null) callsRead = new HashMap<Integer, GenomicVariant>();
+		for(Map.Entry<Integer, GenomicVariant> entry:callsRead.entrySet()) {
 			int posRead = entry.getKey();
 			GenomicVariant readIndel = entry.getValue();
 			if(readIndel.length()>maxIndelLengthCorrection) continue;
