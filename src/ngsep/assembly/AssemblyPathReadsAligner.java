@@ -180,6 +180,7 @@ public class AssemblyPathReadsAligner {
 		int n = path.getPathLength();
 		int pathIdx = path.getPathId();
 		List<ReadAlignment> alignedReads = new ArrayList<ReadAlignment>();
+		List<ReadAlignment> alignedBackbone = new ArrayList<ReadAlignment>();
 		List<ReadAlignment> alignedEmbedded = new ArrayList<ReadAlignment>();
 		String consensus = path.getConsensus();
 		Map<Integer, Long> kmersSubject = codesSampler.computeSequenceCodesAsMap(consensus, 0, consensus.length());
@@ -210,55 +211,36 @@ public class AssemblyPathReadsAligner {
 			if(reverse) seq = DNASequence.getReverseComplement(seq);
 			
 			totalReads++;
-			//Synchronic call to align backbone read ends
-			ReadAlignment alnRead = alignReadProcess(pathIdx, consensus, reverseKmersSubject, readIndex, read.getName(), seq, reverse, 0,consensus.length());
-			if(alnRead!=null) alignedReads.add(alnRead);
-			if(pathIdx == debugIdx) System.out.println("Consensus length: "+consensus.length()+" Next path read: "+read.getName()+" length: "+seq.length()+" alignment: "+alnRead);
+			try {
+				CharSequence q = seq;
+				final int posAln = alignedBackbone.size();
+				alignedBackbone.add(null);
+				poolAlign.queueTask(()->alignedBackbone.set(posAln, alignReadProcess(pathIdx, consensus, reverseKmersSubject, readIndex, read.getName(), q, reverse)));
+			} catch (InterruptedException e) {
+				//TODO: Better handling
+				e.printStackTrace();
+			}
+			if(pathIdx == debugIdx) System.out.println("Consensus length: "+consensus.length()+" Next path read: "+read.getName()+" length: "+seq.length());
 			
-			if(alnRead!=null && !alnRead.isReadUnmapped()) {
-				int startConsensusPathVertex = alnRead.getFirst()-alnRead.getSoftClipStart();
-				//int endConsensusPathVertex = alnRead.getLast()+alnRead.getSoftClipEnd();
-				List<AssemblyEmbedded> embeddedList = graph.getAllEmbedded(readIndex);
-				//List<AssemblyEmbedded> embeddedList = graph.getEmbeddedByHostId(vertexPreviousEdge.getSequenceIndex());
-				for(AssemblyEmbedded embedded:embeddedList) {
-					QualifiedSequence embeddedRead = embedded.getRead(); 
-					CharSequence embeddedSeq = embeddedRead.getCharacters();
-					boolean reverseE = (reverse!=embedded.isReverse());
-					if(reverseE) embeddedSeq = DNAMaskedSequence.getReverseComplement(embeddedSeq);
-					int startConsensusEmbedded = startConsensusPathVertex+embedded.getHostStart();
-					int endConsensusEmbedded = startConsensusPathVertex+embedded.getHostEnd();
-					if(reverse) {
-						startConsensusEmbedded = startConsensusPathVertex+(seq.length()-embedded.getHostEnd());
-						endConsensusEmbedded = startConsensusPathVertex+(seq.length()-embedded.getHostStart());
-					}
-					//if(embedded.getSequenceId()==1940) System.out.println("Consensus length: "+rawConsensus.length()+" limits: "+startConsensus+" "+endConsensus+" reverseEmb: "+reverseE+" host: "+readIndex+" "+read.getName()+" Reverse host: "+reverse+" rel: "+embedded);
-					totalReads++;
-					
-					try {
-						final int s = startConsensusEmbedded;
-						final int e = endConsensusEmbedded;
-						CharSequence q = embeddedSeq;
-						final int posEmbedded = alignedEmbedded.size();
-						alignedEmbedded.add(null);
-						poolAlign.queueTask(()->alignedEmbedded.set(posEmbedded, alignReadProcess(pathIdx, consensus, reverseKmersSubject, embedded.getSequenceId(), embeddedRead.getName(), q, reverseE, s, e)));
-					} catch (InterruptedException e) {
-						//TODO: Better handling
-						e.printStackTrace();
-					}
-					//if (totalReads%1000==0) log.info("Path "+pathIdx+". Aligning. Processed reads: "+totalReads+" alignments: "+alignedReads.size()+" unaligned: "+unalignedReadIds.size());
+			List<AssemblyEmbedded> embeddedList = graph.getAllEmbedded(readIndex);
+			//List<AssemblyEmbedded> embeddedList = graph.getEmbeddedByHostId(vertexPreviousEdge.getSequenceIndex());
+			for(AssemblyEmbedded embedded:embeddedList) {
+				QualifiedSequence embeddedRead = embedded.getRead(); 
+				CharSequence embeddedSeq = embeddedRead.getCharacters();
+				boolean reverseE = (reverse!=embedded.isReverse());
+				if(reverseE) embeddedSeq = DNAMaskedSequence.getReverseComplement(embeddedSeq);
+				//if(embedded.getSequenceId()==1940) System.out.println("Consensus length: "+rawConsensus.length()+" limits: "+startConsensus+" "+endConsensus+" reverseEmb: "+reverseE+" host: "+readIndex+" "+read.getName()+" Reverse host: "+reverse+" rel: "+embedded);
+				totalReads++;
+				try {
+					CharSequence q = embeddedSeq;
+					final int posEmbedded = alignedEmbedded.size();
+					alignedEmbedded.add(null);
+					poolAlign.queueTask(()->alignedEmbedded.set(posEmbedded, alignReadProcess(pathIdx, consensus, reverseKmersSubject, embedded.getSequenceId(), embeddedRead.getName(), q, reverseE)));
+				} catch (InterruptedException e) {
+					//TODO: Better handling
+					e.printStackTrace();
 				}
-			} else {
-				List<AssemblyEmbedded> embeddedList = graph.getAllEmbedded(readIndex);
-				if(pathIdx == debugIdx) System.err.println("WARN: Unaligned consensus backbone read "+nextVertex.getRead().getName()+" to final consensus. Unaligned embedded reads: "+embeddedList.size());
-				if (buildUnalignedReadRecords) {
-					for(AssemblyEmbedded embedded:embeddedList) {
-						QualifiedSequence seqEmb = graph.getSequence(embedded.getSequenceId());
-						ReadAlignment unalignedReadRecord = buildUnalignedReadRecord(embedded.getSequenceId(),seqEmb.getName(),seqEmb.getCharacters());
-						synchronized (alignedReads) {
-							alignedReads.add(unalignedReadRecord);
-						}
-					}
-				}	
+				//if (totalReads%1000==0) log.info("Path "+pathIdx+". Aligning. Processed reads: "+totalReads+" alignments: "+alignedReads.size()+" unaligned: "+unalignedReadIds.size());
 			}
 			lastVertex = nextVertex;
 		}
@@ -267,6 +249,9 @@ public class AssemblyPathReadsAligner {
 		} catch (InterruptedException e) {
 			// TODO Better handling
 			e.printStackTrace();
+		}
+		for(ReadAlignment aln:alignedBackbone) {
+			if(aln!=null) alignedReads.add(aln);
 		}
 		for(ReadAlignment aln:alignedEmbedded) {
 			if(aln!=null) alignedReads.add(aln);
@@ -278,8 +263,7 @@ public class AssemblyPathReadsAligner {
 		log.info("Processed path "+pathIdx+". Length: "+path.getPathLength()+" Total reads: "+totalReads+" alignments: "+alignedReads.size()+" time: "+time+" Memory (Mbp): "+usedMemory);
 		return alignedReads;
 	}
-	private ReadAlignment alignReadProcess(int pathIdx, String consensus, Map<Long,List<Integer>> reverseKmersSubject,
-			int readId, String readName, CharSequence sequence, boolean reverse, int startConsensus, int endConsensus) {
+	private ReadAlignment alignReadProcess(int pathIdx, String consensus, Map<Long,List<Integer>> reverseKmersSubject, int readId, String readName, CharSequence sequence, boolean reverse) {
 		int debugReadIdx = -1;
 		//MinimizersTableReadAlignmentAlgorithm aligner = factory.requestLongReadsAligner(MinimizersTableReadAlignmentAlgorithm.ALIGNMENT_ALGORITHM_DYNAMIC_KMERS);
 		LongReadsUngappedSearchHitsClusterAligner aligner = new LongReadsUngappedSearchHitsClusterAligner(LongReadsUngappedSearchHitsClusterAligner.ALIGNMENT_ALGORITHM_DYNAMIC_KMERS);
@@ -323,15 +307,6 @@ public class AssemblyPathReadsAligner {
 				selected.setCigarString(""+n+"S"+selected.getCigarString());
 				return selected;
 			}
-		}
-		ReadAlignment aln2 = alignRead(aligner,pathIdx, consensus, sequence, reverseKmersSubject);
-		if(aln2!=null && aln2.getAlignmentQuality()>70) {
-			System.err.println("WARN: Alignment found for previously unaligned read "+readId+" "+readName+" reverse: "+reverse+". Given limits: "+startConsensus+" "+endConsensus+" aln: "+aln2);
-			aln2.setReadName(readName);
-			aln2.setReadNumber(readId);
-			aln2.setNegativeStrand(reverse);
-			aln2.setReadCharacters(sequence);
-			return aln2;
 		}
 		if(buildUnalignedReadRecords && aln==null) {
 			ReadAlignment unalignedReadRecord = buildUnalignedReadRecord(readId,readName,sequence);
