@@ -20,22 +20,14 @@
 package ngsep.assembly;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.logging.Logger;
 
 import ngsep.alignments.ReadAlignment;
-import ngsep.discovery.AlignmentsPileupGenerator;
-import ngsep.discovery.PileupAlleleCall;
-import ngsep.discovery.PileupListener;
-import ngsep.discovery.PileupRecord;
-import ngsep.genome.ReferenceGenome;
-import ngsep.math.NumberArrays;
 import ngsep.sequences.DNAMaskedSequence;
-import ngsep.sequences.DNASequence;
 import ngsep.sequences.QualifiedSequence;
 import ngsep.variants.CalledGenomicVariant;
+import ngsep.variants.CalledSNV;
 
 /**
  * 
@@ -48,8 +40,6 @@ public class ConsensusBuilderBidirectionalWithPolishing implements ConsensusBuil
 	public static final int DEF_NUM_THREADS = 1;
 	
 	private String sequenceNamePrefix = "Contig";
-	
-	private short normalPloidy = 1;
 	
 	private int numThreads = DEF_NUM_THREADS;
 	public Logger getLog() {
@@ -77,68 +67,43 @@ public class ConsensusBuilderBidirectionalWithPolishing implements ConsensusBuil
 	}
 
 	@Override
-	public List<QualifiedSequence> makeConsensus(AssemblyGraph graph) 
-	{
-		AssemblyPathReadsAligner aligner = new AssemblyPathReadsAligner();
-		aligner.setLog(log);
-		aligner.setBuildUnalignedReadRecords(false);
+	public List<QualifiedSequence> makeConsensus(AssemblyGraph graph) {
 		List<QualifiedSequence> consensusList = new ArrayList<QualifiedSequence>();
 		List<AssemblyPath> paths = graph.getPaths(); 
-		for(int i = 0; i < paths.size(); i++)
-		{
+		for(int i = 0; i < paths.size(); i++) {
 			AssemblyPath path = paths.get(i);
 			String sequenceName = ""+sequenceNamePrefix+"_"+(i+1);
 			path.setPathId(i+1);
 			path.setSequenceName(sequenceName);
-			CharSequence consensusSequence = makeConsensus (graph, path, aligner);
-			consensusList.add(new QualifiedSequence(sequenceName,consensusSequence));	
+			makeConsensus(graph, path);
+			consensusList.add(new QualifiedSequence(sequenceName,new DNAMaskedSequence(path.getConsensus())));	
 		}
 		return consensusList;
 	}
-	
-	
-	private CharSequence makeConsensus(AssemblyGraph graph, AssemblyPath path, AssemblyPathReadsAligner aligner) {
+
+	public void makeConsensus(AssemblyGraph graph, AssemblyPath path ) {
+		String sequenceName = path.getSequenceName();
+		AssemblyPathReadsAligner aligner = new AssemblyPathReadsAligner();
+		aligner.setLog(log);
+		aligner.setBuildUnalignedReadRecords(false);
 		aligner.calculateConsensus(path);
 		List<ReadAlignment> alignments = aligner.alignPathReads(graph, path, numThreads);
-		int pathIdx = path.getPathId();
-		String sequenceName = path.getSequenceName();
+		long time0 = System.currentTimeMillis();
+		AssemblyPathVariantsDetector pathVD = new AssemblyPathVariantsDetector();
+		pathVD.setLog(log);
+		pathVD.setNumThreads(numThreads);
 		StringBuilder rawConsensus = new StringBuilder(path.getConsensus());
 		for(ReadAlignment aln:alignments) aln.setSequenceName(sequenceName);
-		
-		List<CalledGenomicVariant> variants = aligner.callIndels(path.getConsensus(), alignments, normalPloidy);
-		log.info("Path "+pathIdx+" "+sequenceName+" Identified "+variants.size()+" total variants from read alignments");
-		//Identify and correct SNV errors first
-		correctSNVErrors(sequenceName, rawConsensus, alignments, variants);
-		return applyVariants(rawConsensus, variants);
+		List<CalledGenomicVariant> variants = pathVD.callVariants(sequenceName, path.getConsensus(), alignments);
+		String consensusSequence = applyVariants(rawConsensus, variants);
+		long time = (System.currentTimeMillis()-time0)/1000;
+		log.info("Path "+path.getPathId()+" "+sequenceName+" Identified "+variants.size()+" total variants from read alignments. time: "+time);
+		path.setConsensus(consensusSequence);
 	}
 
-	public void printAllOverlappingSeqs(AssemblyGraph graph, List<AssemblyEdge> path, int pathPos, AssemblyVertex vertexPreviousEdge) {
-		System.out.println("Vertex to check: "+vertexPreviousEdge);
-		for(int j = pathPos; j < path.size(); j++) {
-			AssemblyEdge edge = path.get(j);
-			if(edge.isSameSequenceEdge()) continue;
-			AssemblyEdge alt1 = graph.getEdge(vertexPreviousEdge, edge.getVertex1());
-			AssemblyEdge alt2 = graph.getEdge(vertexPreviousEdge, edge.getVertex2());
-			System.out.println("Edge 1: "+alt1);
-			System.out.println("Edge 2: "+alt2);
-		}		
-	}
-
-	
-
-	private void correctSNVErrors(String sequenceName, StringBuilder consensus, List<ReadAlignment> alignments, List<CalledGenomicVariant> variants) {
-		SimpleSNVErrorCorrectorPileupListener errorCorrector = new SimpleSNVErrorCorrectorPileupListener(consensus);
-		ReferenceGenome genome = new ReferenceGenome(new QualifiedSequence(sequenceName,consensus.toString()));
-		AlignmentsPileupGenerator generator = new AlignmentsPileupGenerator();
-		generator.setLog(log);
-		generator.setGenome(genome);
-		generator.setMaxAlnsPerStartPos(0);
-		generator.addListener(errorCorrector);
-		generator.setNumThreads(numThreads);
-		generator.processAlignments(alignments);
-	}
-
-	private CharSequence applyVariants(StringBuilder consensus, List<CalledGenomicVariant> variants) {
+	private String applyVariants(StringBuilder consensus, List<CalledGenomicVariant> variants) {
+		//Correct SNV errors first
+		correctSNVErrors(consensus, variants);
 		StringBuilder polishedConsensus = new StringBuilder(consensus.length());
 		int l = consensus.length();
 		int nextPos = 1;
@@ -164,63 +129,22 @@ public class ConsensusBuilderBidirectionalWithPolishing implements ConsensusBuil
 			polishedConsensus.append(nonVarLast);
 		}
 		log.info("Applied "+appliedVariants+" variants");
-		return new DNAMaskedSequence(polishedConsensus.toString());
+		return polishedConsensus.toString();
+	}
+	private void correctSNVErrors(StringBuilder consensus, List<CalledGenomicVariant> variants) {
+		for(CalledGenomicVariant call:variants) {
+			if(call.isUndecided()) continue;
+			if (call.isHomozygousReference()) continue;
+			if (call.isHeterozygous()) continue;
+			if (!(call instanceof CalledSNV)) continue;
+			CalledSNV csnv = (CalledSNV)call;
+			int pos = call.getFirst()-1;
+			if(consensus.charAt(pos)!=csnv.getReferenceBase()) {
+				log.warning("Inconsistent reference in variant call. Consensus: "+consensus.charAt(pos)+" variantRef: "+csnv.getReferenceBase());
+				continue;
+			}
+			consensus.setCharAt(pos, csnv.getAlternativeBase());
+		}
 	}
 }
 
-class SimpleSNVErrorCorrectorPileupListener implements PileupListener {
-
-	private StringBuilder consensus;
-
-	public SimpleSNVErrorCorrectorPileupListener(StringBuilder consensus) {
-		super();
-		this.consensus = consensus;
-	}
-	
-	@Override
-	public void onPileup(PileupRecord pileup) {
-		int pos = pileup.getPosition();
-		
-		List<ReadAlignment> alns = pileup.getAlignments();
-		//Index alignments per nucleotide call
-		int n = DNASequence.BASES_STRING.length();
-		Map<Character,List<ReadAlignment>> alnsPerNucleotide = new HashMap<Character, List<ReadAlignment>>(n);
-		for(int i=0;i<n;i++) {
-			alnsPerNucleotide.put(DNASequence.BASES_STRING.charAt(i), new ArrayList<ReadAlignment>(alns.size()));
-		}
-		for(ReadAlignment aln:alns) {
-			PileupAlleleCall call = aln.getAlleleCall(pos);
-			if(call == null) continue;
-			char c = call.getAlleleString().charAt(0);
-			List<ReadAlignment> alnsAllele = alnsPerNucleotide.get(c);
-			if(alnsAllele==null) continue;
-			alnsAllele.add(aln);
-		}
-		//Extract counts from map of allele calls
-		int [] acgtCounts = new int [n];
-		for(int i=0;i<n;i++) {
-			char c = DNASequence.BASES_STRING.charAt(i);
-			acgtCounts[i] = alnsPerNucleotide.get(c).size();
-		}
-		int maxIdx = NumberArrays.getIndexMaximum(acgtCounts);
-		int maxCount = acgtCounts[maxIdx];
-		if (maxCount<10) return;
-		char maxBP = DNASequence.BASES_STRING.charAt(maxIdx);
-		int consensusPos = pileup.getPosition()-1;
-		char refBase = consensus.charAt(consensusPos);
-		int refIdx = DNASequence.BASES_STRING.indexOf(refBase);
-		int refCount = (refIdx>=0?acgtCounts[refIdx]:0);
-		if(maxIdx!=refIdx && maxCount>refCount) {
-			consensus.setCharAt(consensusPos, maxBP);
-		}
-	}
-
-	@Override
-	public void onSequenceStart(QualifiedSequence sequence) {
-	}
-
-	@Override
-	public void onSequenceEnd(QualifiedSequence sequence) {
-	}
-	
-}

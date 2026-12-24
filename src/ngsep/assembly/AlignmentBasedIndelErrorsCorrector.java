@@ -32,8 +32,6 @@ import java.util.logging.Logger;
 import ngsep.alignments.ReadAlignment;
 import ngsep.alignments.ReadAlignment.Platform;
 import ngsep.assembly.io.AssemblyGraphFileHandler;
-import ngsep.discovery.AlignmentsPileupGenerator;
-import ngsep.discovery.SingleSampleVariantPileupListener;
 import ngsep.alignments.ReadsAligner;
 import ngsep.genome.GenomicRegion;
 import ngsep.genome.GenomicRegionPositionComparator;
@@ -47,6 +45,9 @@ import ngsep.sequences.io.FastqFileReader;
 import ngsep.variants.CalledGenomicVariant;
 import ngsep.variants.GenomicVariant;
 
+/**
+ * @author Jorge Duitama
+ */
 public class AlignmentBasedIndelErrorsCorrector {
 	
 	private Logger log = Logger.getAnonymousLogger();
@@ -106,6 +107,12 @@ public class AlignmentBasedIndelErrorsCorrector {
 		
 		AssemblyPathReadsAligner aligner = new AssemblyPathReadsAligner();
 		aligner.setLog(log);
+		AssemblyPathVariantsDetector pathVD = new AssemblyPathVariantsDetector();
+		pathVD.setLog(log);
+		pathVD.setNumThreads(numThreads);
+		ConsensusBuilderBidirectionalWithPolishing consensusBuilder = new ConsensusBuilderBidirectionalWithPolishing();
+		consensusBuilder.setLog(log);
+		consensusBuilder.setNumThreads(numThreads);
 		Map<Integer,AssemblyPath> selectedPathsMap = new HashMap<Integer, AssemblyPath>(paths.size());
 		QualifiedSequenceList selectedPathsQS = new QualifiedSequenceList();
 		Map<Integer,List<CalledGenomicVariant>> selectedPathsCalledIndels = new HashMap<Integer, List<CalledGenomicVariant>>(paths.size());
@@ -118,8 +125,9 @@ public class AlignmentBasedIndelErrorsCorrector {
 			int pathId = i+1;
 			path.setPathId(pathId);
 			String sequenceName = ""+pathId;
+			path.setSequenceName(sequenceName);
 			if(path.getPathLength()>10) {
-				aligner.calculateConsensus(path);
+				consensusBuilder.makeConsensus(copyGraph, path);
 				List<ReadAlignment> alignments = aligner.alignPathReads(copyGraph, path, numThreads);
 				List<ReadAlignment> selectedAlns = new ArrayList<ReadAlignment>(alignments.size());
 				for(ReadAlignment aln:alignments) {
@@ -136,21 +144,21 @@ public class AlignmentBasedIndelErrorsCorrector {
 				selectedPathsQS.add(new QualifiedSequence(sequenceName,path.getConsensus()));
 				long usedMemory = (runtime.totalMemory()-runtime.freeMemory())/1000000;
 				log.info("AlignmentBasedIndelErrorsCorrector. Correcting errors for reads aligned to path: "+path.getPathId()+" length: "+path.getPathLength()+" Memory (Mbp): "+usedMemory);
-				//List<CalledGenomicVariant> pathIndels = aligner.callIndels(path.getConsensus(), selectedAlns, 2);
-				List<CalledGenomicVariant> pathIndels = callIndels(sequenceName, path.getConsensus(), selectedAlns);
+				List<CalledGenomicVariant> pathIndels = pathVD.callIndels(sequenceName, path.getConsensus(), selectedAlns);
 				usedMemory = (runtime.totalMemory()-runtime.freeMemory())/1000000;
 				log.info("AlignmentBasedIndelErrorsCorrector. Called indels in path: "+path.getPathId()+": "+pathIndels.size()+" Memory (Mbp): "+usedMemory);
 				Collections.sort(pathIndels,GenomicRegionPositionComparator.getInstance());
 				List<CalledGenomicVariant> selectedIndels = new ArrayList<CalledGenomicVariant>();
 				for(CalledGenomicVariant calledIndel:pathIndels) {
-					//if(calledIndel.getFirst()>3340000 && calledIndel.getFirst()<3350000) System.out.println("Next indel: "+calledIndel.getFirst()+"-"+calledIndel.getLast()+" heterozygous: "+calledIndel.isHeterozygous()+" alleles: "+calledIndel.getAlleles().length);
-					if(calledIndel.isHeterozygous()) continue;
 					if(calledIndel.getAlleles().length<2) {
 						log.warning("Filtered indel with only one allele: "+calledIndel.getFirst()+" "+calledIndel.getLast()+" genotype: "+calledIndel.getCalledAlleles()[0]+" allele: "+calledIndel.getAlleles()[0]+" homoref: "+calledIndel.isHomozygousReference()+" undecided: "+calledIndel.isUndecided());
 						continue;
 					}
 					int diffLength = calledIndel.getAlleles()[0].length()-calledIndel.getAlleles()[1].length();
-					if(Math.abs(diffLength)>3) continue;
+					if(Math.abs(diffLength)>3) {
+						log.info("Filtered indel at: "+calledIndel.getFirst()+" "+calledIndel.getLast()+" with large difference between alleles "+calledIndel.getAlleles()[0]+" "+calledIndel.getAlleles()[1]+" heterozygous: "+calledIndel.isHeterozygous()+" homoref: "+calledIndel.isHomozygousReference()+" undecided: "+calledIndel.isUndecided());
+						continue;
+					}
 					selectedIndels.add(calledIndel);
 				}
 				//System.out.println("Selected indels: "+selectedIndels.size());
@@ -173,29 +181,6 @@ public class AlignmentBasedIndelErrorsCorrector {
 		usedMemory = runtime.totalMemory()-runtime.freeMemory();
 		usedMemory/=1000000000;
 		log.info("IndelErrorsCorrector. Aligned and corrected remaining reads. Time process: "+timeCorr2+" Total time error correction (s): "+timeTotal+" Memory: "+usedMemory);
-	}
-
-	
-
-	private List<CalledGenomicVariant> callIndels(String sequenceName, String consensus, List<ReadAlignment> alignments) {
-		ReferenceGenome genome = new ReferenceGenome(new QualifiedSequence(sequenceName,consensus.toString()));
-		AlignmentsPileupGenerator generator = new AlignmentsPileupGenerator();
-		SingleSampleVariantPileupListener variantCaller = new SingleSampleVariantPileupListener();
-		variantCaller.setGenome(genome);
-		variantCaller.setLogErrorProbIndel(SingleSampleVariantPileupListener.DEF_LOG_ERROR_PROB_INDEL_ONT);
-		generator.setLog(log);
-		generator.setGenome(genome);
-		generator.setMaxAlnsPerStartPos(0);
-		generator.addListener(variantCaller);
-		generator.setNumThreads(numThreads);
-		generator.processAlignments(alignments);
-		List<CalledGenomicVariant> allCalls = variantCaller.getCalledVariants();
-		List<CalledGenomicVariant> indels = new ArrayList<CalledGenomicVariant>();
-		for(CalledGenomicVariant call:allCalls) {
-			if(call.isSNV()) continue;
-			indels.add(call);
-		}
-		return indels;
 	}
 
 	private void correctErrors(AssemblyGraph graph, List<ReadAlignment> alignments, AssemblyPath path, List<CalledGenomicVariant> pathIndels, int [] sequencePaths) {
@@ -265,11 +250,18 @@ public class AlignmentBasedIndelErrorsCorrector {
 			GenomicVariant readIndel = entry.getValue();
 			if(readIndel.length()>maxIndelLengthCorrection) continue;
 			if(nextPos>posRead) continue;
+			boolean correctReadIndel = true;
 			//Apply homozygous indels not called in this alignment
 			for(;firstIndelPos<nI;firstIndelPos++) {
 				CalledGenomicVariant calledIndel = indels.get(firstIndelPos);
 				if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. ReadId: "+readId+" Next active indel: "+calledIndel.getFirst()+" "+calledIndel.getLast()+" lastRef: "+lastRef+" ref coords: "+readIndel.getFirst()+" "+readIndel.getLast());
 				if(calledIndel.getFirst() >= lastRef && calledIndel.getFirst()<readIndel.getLast()) {
+					if(calledIndel.isHeterozygous()) {
+						if(calledIndel.getLast()>readIndel.getFirst()) {
+							correctReadIndel = false;
+						}
+						continue;
+					}
 					Integer readPosStartVar = refToReadMap.get(calledIndel.getFirst());
 					Integer readPosEndVar = refToReadMap.get(calledIndel.getLast()); 
 					if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. ReadId: "+readId+" Next active indel: "+calledIndel.getFirst()+" "+calledIndel.getLast()+" read coords: "+readPosStartVar+"-"+readPosEndVar+" read limits: "+nextPos+" "+posRead+". read indel length: "+readIndel.length());
@@ -290,7 +282,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 					break;
 				}
 			}
-			if(nextPos>posRead) continue;
+			if(!correctReadIndel || nextPos>posRead) continue;
 			String nextSegment = alignedRead.substring(nextPos, posRead+1);
 			if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. Read id: "+readId+" Next segment: "+nextSegment);
 			correctedRead.append(nextSegment);
@@ -308,15 +300,17 @@ public class AlignmentBasedIndelErrorsCorrector {
 			}
 			lastRef = readIndel.getLast();
 		}
-		if(nextPos<aln.getReadLength()) {
+		int readLength = alignedRead.length();
+		if(nextPos<readLength) {
 			//Apply homozygous indels not called in this alignment
 			for(int j=firstIndelPos;j<nI;j++) {
 				CalledGenomicVariant calledIndel = indels.get(j);
-				if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. ReadId: "+readId+" Next called indel: "+calledIndel.getFirst()+" "+calledIndel.getLast()+" alleles: "+calledIndel.getAlleles()[0]+" "+calledIndel.getAlleles()[1]+" heterozygous: "+calledIndel.isHeterozygous()+" ref limits: "+lastRef+" "+aln.getLast()+" read limits: "+nextPos+" "+aln.getReadLength());
+				if(calledIndel.isHeterozygous()) continue;
+				if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. ReadId: "+readId+" Next called indel: "+calledIndel.getFirst()+" "+calledIndel.getLast()+" alleles: "+calledIndel.getAlleles()[0]+" "+calledIndel.getAlleles()[1]+" heterozygous: "+calledIndel.isHeterozygous()+" ref limits: "+lastRef+" "+aln.getLast()+" read limits: "+nextPos+" "+readLength);
 				if(calledIndel.getFirst() > lastRef && calledIndel.getLast()<aln.getLast()) {
 					Integer readPosStartVar = refToReadMap.get(calledIndel.getFirst());
 					Integer readPosEndVar = refToReadMap.get(calledIndel.getLast()); 
-					if(readPosStartVar!=null && readPosEndVar!=null && readPosStartVar> nextPos && readPosEndVar<aln.getReadLength() && readPosStartVar<readPosEndVar) {
+					if(readPosStartVar!=null && readPosEndVar!=null && readPosStartVar<readPosEndVar && readPosStartVar>= nextPos && readPosEndVar<readLength ) {
 						String currentSegment = alignedRead.substring(readPosStartVar,readPosEndVar+1);
 						String correctedAllele = calledIndel.getCalledAlleles()[0];
 						if(Math.abs(currentSegment.length()-correctedAllele.length())>3) continue;
@@ -331,7 +325,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 					break;
 				}
 			}
-			correctedRead.append(alignedRead.substring(nextPos));
+			if(nextPos<alignedRead.length()) correctedRead.append(alignedRead.substring(nextPos));
 		}
 		//Removing soft clips within the sequence if chimeric
 		if(chimeric) {

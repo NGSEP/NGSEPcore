@@ -1,45 +1,50 @@
+/*******************************************************************************
+ * NGSEP - Next Generation Sequencing Experience Platform
+ * Copyright 2016 Jorge Duitama
+ *
+ * This file is part of NGSEP.
+ *
+ *     NGSEP is free software: you can redistribute it and/or modify
+ *     it under the terms of the GNU General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ *
+ *     NGSEP is distributed in the hope that it will be useful,
+ *     but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *     GNU General Public License for more details.
+ *
+ *     You should have received a copy of the GNU General Public License
+ *     along with NGSEP.  If not, see <http://www.gnu.org/licenses/>.
+ *******************************************************************************/
 package ngsep.assembly;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.logging.Logger;
 
 import ngsep.alignments.UngappedSearchHitsCluster;
-import ngsep.discovery.PileupAlleleCall;
-import ngsep.genome.GenomicRegion;
-import ngsep.genome.GenomicRegionImpl;
-import ngsep.genome.GenomicRegionPositionComparator;
-import ngsep.genome.GenomicRegionSpanComparator;
 import ngsep.genome.ReferenceGenome;
 import ngsep.alignments.LongReadsUngappedSearchHitsClusterAligner;
 import ngsep.alignments.MinimizersUngappedSearchHitsClustersFinder;
-import ngsep.alignments.PairwiseAlignerSimpleGap;
-import ngsep.alignments.PairwiseAlignment;
 import ngsep.alignments.ReadAlignment;
 import ngsep.alignments.ReadAlignment.Platform;
 import ngsep.alignments.ReadAlignmentPositionComparator;
 import ngsep.alignments.ReadsAligner;
 import ngsep.main.ThreadPoolManager;
-import ngsep.math.CountsRankHelper;
 import ngsep.sequences.DNAMaskedSequence;
 import ngsep.sequences.DNASequence;
-import ngsep.sequences.DeBruijnGraphExplorationMiniAssembler;
-import ngsep.sequences.DefaultKmersMapImpl;
-import ngsep.sequences.HammingSequenceDistanceMeasure;
 import ngsep.sequences.KmersExtractor;
-import ngsep.sequences.KmersMap;
-import ngsep.sequences.LimitedSequence;
 import ngsep.sequences.QualifiedSequence;
 import ngsep.sequences.ShortKmerCodesSampler;
-import ngsep.variants.CalledGenomicVariant;
-import ngsep.variants.CalledGenomicVariantImpl;
 import ngsep.variants.GenomicVariant;
-import ngsep.variants.GenomicVariantImpl;
 
+/**
+ * @author Jorge Duitama
+ */
 public class AssemblyPathReadsAligner {
 	private Logger log = Logger.getLogger(AssemblyPathReadsAligner.class.getName());
 	private static Runtime runtime = Runtime.getRuntime();
@@ -76,6 +81,7 @@ public class AssemblyPathReadsAligner {
 		int debugIdx = -1;
 		int n = path.getPathLength();
 		int pathIdx = path.getPathId();
+		long time0 = System.currentTimeMillis();
 		long usedMemory = (runtime.totalMemory()-runtime.freeMemory())/1000000;
 		log.info("Building consensus for path "+pathIdx+" "+path.getSequenceName()+" with length: "+n+" Memory (Mbp): "+usedMemory);
 		List<AssemblyEdge> edges = path.getEdges();
@@ -106,13 +112,13 @@ public class AssemblyPathReadsAligner {
 				int startSuffixConsensus = Math.max(0, rawConsensus.length()-edge.getOverlap()-100);
 				//Map<Integer, Long> kmersSubject = kmerCodesTable.computeSequenceCodesAsMap(rawConsensus.toString(), startSuffixConsensus, rawConsensus.length());
 				Map<Integer, Long> kmersSubject = KmersExtractor.extractDNAKmerCodesAsMap(rawConsensus, ShortKmerCodesSampler.DEF_KMER_LENGTH, startSuffixConsensus,rawConsensus.length());
-				
+				Map<Long,List<Integer>> reverseKmersSubject = MinimizersUngappedSearchHitsClustersFinder.calculateReverseList(kmersSubject);
 				int startSegmentQuery = 0;
 				//int endSegmentQuery = Math.min(nextPathSequence.length(), 2*edge.getOverlap());
 				int endSegmentQuery = Math.min(nextPathSequence.length(), edge.getOverlap());
 				String segmentQuery = nextPathSequence.subSequence(startSegmentQuery, endSegmentQuery).toString();
 				if(pathIdx == debugIdx) System.err.println("Sequence length: "+nextPathSequence.length()+" subject length: "+rawConsensus.length()+" length segment to align: "+segmentQuery.length());
-				ReadAlignment alnRead = alignRead(aligner, pathIdx, rawConsensus, segmentQuery, kmersSubject);
+				ReadAlignment alnRead = alignRead(aligner, pathIdx, rawConsensus, segmentQuery, reverseKmersSubject);
 				int startRemove = -1;
 				int startSuffixQuery;
 				if(alnRead!=null) {
@@ -163,19 +169,21 @@ public class AssemblyPathReadsAligner {
 		}
 		path.setConsensus(rawConsensus.toString());
 		path.setPathVerticesConsensusEnds(pathVerticesEnds);
-		log.info("Consensus built for path "+pathIdx+". Length: "+rawConsensus.length()+" Memory (Mbp): "+usedMemory);
+		long time = (System.currentTimeMillis()-time0)/1000;
+		log.info("Consensus built for path "+pathIdx+". Length: "+rawConsensus.length()+" time: "+time+" Memory (Mbp): "+usedMemory);
 		
 	}
 	
 	public List<ReadAlignment> alignPathReads(AssemblyGraph graph, AssemblyPath path, int numThreads) {
 		int debugIdx = -1;
+		long time0 = System.currentTimeMillis();
 		int n = path.getPathLength();
 		int pathIdx = path.getPathId();
 		List<ReadAlignment> alignedReads = new ArrayList<ReadAlignment>();
 		List<ReadAlignment> alignedEmbedded = new ArrayList<ReadAlignment>();
 		String consensus = path.getConsensus();
-		Map<Integer,Integer> pathVerticesEnds = path.getPathVerticesConsensusEnds();
-		
+		Map<Integer, Long> kmersSubject = codesSampler.computeSequenceCodesAsMap(consensus, 0, consensus.length());
+		Map<Long,List<Integer>> reverseKmersSubject = MinimizersUngappedSearchHitsClustersFinder.calculateReverseList(kmersSubject);
 		List<AssemblyEdge> edges = path.getEdges();
 		int totalReads = 0;
 		long usedMemory = (runtime.totalMemory()-runtime.freeMemory())/1000000;
@@ -200,19 +208,16 @@ public class AssemblyPathReadsAligner {
 			CharSequence seq = read.getCharacters();
 			boolean reverse = !lastVertex.isStart();
 			if(reverse) seq = DNASequence.getReverseComplement(seq);
-			//String seqStr = seq.toString();
-			int endConsensusPathVertex = Math.min(consensus.length(), pathVerticesEnds.get(readIndex));
-			int startConsensusPathVertex = Math.max(0, endConsensusPathVertex-seq.length()-100);
-			Map<Integer, Long> kmersSubject = codesSampler.computeSequenceCodesAsMap(consensus, startConsensusPathVertex, endConsensusPathVertex);
+			
 			totalReads++;
-			//Synchronic call to calculate actual backbone read ends
-			ReadAlignment alnRead = alignReadProcess(pathIdx, consensus, kmersSubject, readIndex, read.getName(), seq, reverse, startConsensusPathVertex,endConsensusPathVertex);
+			//Synchronic call to align backbone read ends
+			ReadAlignment alnRead = alignReadProcess(pathIdx, consensus, reverseKmersSubject, readIndex, read.getName(), seq, reverse, 0,consensus.length());
 			if(alnRead!=null) alignedReads.add(alnRead);
-			if(pathIdx == debugIdx) System.out.println("Consensus length: "+consensus.length()+" Limits consensus: "+startConsensusPathVertex+" "+endConsensusPathVertex+" Next path read: "+read.getName()+" length: "+seq.length()+" alignment: "+alnRead);
+			if(pathIdx == debugIdx) System.out.println("Consensus length: "+consensus.length()+" Next path read: "+read.getName()+" length: "+seq.length()+" alignment: "+alnRead);
 			
 			if(alnRead!=null && !alnRead.isReadUnmapped()) {
-				startConsensusPathVertex = alnRead.getFirst()-alnRead.getSoftClipStart();
-				endConsensusPathVertex = alnRead.getLast()+alnRead.getSoftClipEnd();
+				int startConsensusPathVertex = alnRead.getFirst()-alnRead.getSoftClipStart();
+				//int endConsensusPathVertex = alnRead.getLast()+alnRead.getSoftClipEnd();
 				List<AssemblyEmbedded> embeddedList = graph.getAllEmbedded(readIndex);
 				//List<AssemblyEmbedded> embeddedList = graph.getEmbeddedByHostId(vertexPreviousEdge.getSequenceIndex());
 				for(AssemblyEmbedded embedded:embeddedList) {
@@ -235,7 +240,7 @@ public class AssemblyPathReadsAligner {
 						CharSequence q = embeddedSeq;
 						final int posEmbedded = alignedEmbedded.size();
 						alignedEmbedded.add(null);
-						poolAlign.queueTask(()->alignedEmbedded.set(posEmbedded, alignReadProcess(pathIdx, consensus, kmersSubject, embedded.getSequenceId(), embeddedRead.getName(), q, reverseE, s, e)));
+						poolAlign.queueTask(()->alignedEmbedded.set(posEmbedded, alignReadProcess(pathIdx, consensus, reverseKmersSubject, embedded.getSequenceId(), embeddedRead.getName(), q, reverseE, s, e)));
 					} catch (InterruptedException e) {
 						//TODO: Better handling
 						e.printStackTrace();
@@ -269,25 +274,17 @@ public class AssemblyPathReadsAligner {
 		alignedReads.addAll(alignInternalPaths(graph, path,numThreads));
 		Collections.sort(alignedReads, ReadAlignmentPositionComparator.getInstance() );
 		usedMemory = (runtime.totalMemory()-runtime.freeMemory())/1000000;
-		log.info("Processed path "+pathIdx+". Length: "+path.getPathLength()+" Total reads: "+totalReads+" alignments: "+alignedReads.size()+" Memory (Mbp): "+usedMemory);
+		long time = (System.currentTimeMillis()-time0)/1000;
+		log.info("Processed path "+pathIdx+". Length: "+path.getPathLength()+" Total reads: "+totalReads+" alignments: "+alignedReads.size()+" time: "+time+" Memory (Mbp): "+usedMemory);
 		return alignedReads;
 	}
-	private Map<Integer, Long> selectKmers(Map<Integer, Long> kmersSubject, int startConsensus, int endConsensus) {
-		Map<Integer, Long> answer = new LinkedHashMap<Integer, Long>();
-		for(Map.Entry<Integer, Long> entry:kmersSubject.entrySet()) {
-			int pos = entry.getKey();
-			if(pos>=startConsensus && pos<=endConsensus) answer.put(entry.getKey(), entry.getValue());
-		}
-		return answer;
-	}
-	private ReadAlignment alignReadProcess(int pathIdx, String consensus, Map<Integer, Long> kmersSubject,
+	private ReadAlignment alignReadProcess(int pathIdx, String consensus, Map<Long,List<Integer>> reverseKmersSubject,
 			int readId, String readName, CharSequence sequence, boolean reverse, int startConsensus, int endConsensus) {
 		int debugReadIdx = -1;
 		//MinimizersTableReadAlignmentAlgorithm aligner = factory.requestLongReadsAligner(MinimizersTableReadAlignmentAlgorithm.ALIGNMENT_ALGORITHM_DYNAMIC_KMERS);
 		LongReadsUngappedSearchHitsClusterAligner aligner = new LongReadsUngappedSearchHitsClusterAligner(LongReadsUngappedSearchHitsClusterAligner.ALIGNMENT_ALGORITHM_DYNAMIC_KMERS);
-		Map<Integer, Long> selKmersSubject = selectKmers(kmersSubject,startConsensus,endConsensus);
 		//if(readId == 61) System.out.println("Query: "+sequence+"\nsubject: "+consensus.substring(startConsensus, endConsensus));
-		ReadAlignment aln = alignRead(aligner,pathIdx, consensus, sequence, selKmersSubject);
+		ReadAlignment aln = alignRead(aligner,pathIdx, consensus, sequence, reverseKmersSubject);
 		if(aln!=null) {
 			aln.setReadName(readName);
 			aln.setReadNumber(readId);
@@ -301,9 +298,9 @@ public class AssemblyPathReadsAligner {
 			int n = sequence.length()/2;
 			CharSequence subqueryLeft = sequence.subSequence(0, n);
 			CharSequence subqueryRight = sequence.subSequence(n,sequence.length());
-			ReadAlignment alnLeft = alignRead(aligner, pathIdx, subqueryLeft, readName, kmersSubject);
+			ReadAlignment alnLeft = alignRead(aligner, pathIdx, subqueryLeft, readName, reverseKmersSubject);
 			if(readId==debugReadIdx) System.out.println("Read name: "+readName+" Subsequence length: "+subqueryLeft.length()+" Left aln: "+alnLeft);
-			ReadAlignment alnRight = alignRead(aligner, pathIdx, subqueryRight, readName, kmersSubject);
+			ReadAlignment alnRight = alignRead(aligner, pathIdx, subqueryRight, readName, reverseKmersSubject);
 			if(readId==debugReadIdx) System.out.println("Read name: "+readName+" Subsequence length: "+subqueryRight.length()+" Right aln: "+alnRight);
 			ReadAlignment selected = alnLeft;
 			if(selected == null || (alnRight!=null && alnRight.length()>alnLeft.length())) {
@@ -327,7 +324,7 @@ public class AssemblyPathReadsAligner {
 				return selected;
 			}
 		}
-		ReadAlignment aln2 = alignRead(aligner,pathIdx, consensus, sequence, kmersSubject);
+		ReadAlignment aln2 = alignRead(aligner,pathIdx, consensus, sequence, reverseKmersSubject);
 		if(aln2!=null && aln2.getAlignmentQuality()>70) {
 			System.err.println("WARN: Alignment found for previously unaligned read "+readId+" "+readName+" reverse: "+reverse+". Given limits: "+startConsensus+" "+endConsensus+" aln: "+aln2);
 			aln2.setReadName(readName);
@@ -347,12 +344,12 @@ public class AssemblyPathReadsAligner {
 		aln.setReadCharacters(sequence);
 		return aln;
 	}
-	private ReadAlignment alignRead(LongReadsUngappedSearchHitsClusterAligner aligner, int subjectIdx, CharSequence subject, CharSequence read, Map<Integer, Long> codesSubject) {
+	private ReadAlignment alignRead(LongReadsUngappedSearchHitsClusterAligner aligner, int subjectIdx, CharSequence subject, CharSequence read, Map<Long,List<Integer>> reverseKmersSubject) {
 		String readStr = read.toString();
 		
 		Map<Integer, Long> codesQuery = codesSampler.computeSequenceCodesAsMap(readStr, 0, read.length());
 		if(read.length()==-1) System.out.println("Number of codes query: "+codesQuery.size());
-		UngappedSearchHitsCluster bestCluster = MinimizersUngappedSearchHitsClustersFinder.findBestKmersCluster(subject.length(), codesSubject, read.length(), codesQuery, ShortKmerCodesSampler.DEF_KMER_LENGTH);
+		UngappedSearchHitsCluster bestCluster = MinimizersUngappedSearchHitsClustersFinder.findBestKmersCluster(subject.length(), read.length(), reverseKmersSubject, codesQuery, ShortKmerCodesSampler.DEF_KMER_LENGTH);
 		if(bestCluster==null) return null;
 		ReadAlignment aln;
 		//synchronized (aligner) {
@@ -371,247 +368,6 @@ public class AssemblyPathReadsAligner {
 			if(indelCall.length()>100) return false;
 		}
 		return true;
-	}
-	public List<CalledGenomicVariant> callIndels (String consensus, List<ReadAlignment> alignments, int normalPloidy) {
-		String sequenceName = "";
-		List<GenomicRegion> activeSegments = calculateActiveSegments(sequenceName, alignments);
-		List<CalledGenomicVariant> answer=new ArrayList<CalledGenomicVariant>(activeSegments.size());
-		System.out.println("Number of active segments "+activeSegments.size());
-		int firstIdxAln = 0;
-		int debugFirst = 12827;
-		for(GenomicRegion region:activeSegments) {
-			int first = Math.max(1, region.getFirst());
-			int last = Math.min(consensus.length(), region.getLast());
-			while(firstIdxAln<alignments.size()) {
-				ReadAlignment aln = alignments.get(firstIdxAln);
-				if(aln.getLast()>=first) break;
-				firstIdxAln++;
-			}
-			String currentConsensus = consensus.subSequence(first-1,last).toString();
-			String localConsensus = calculateLocalConsensus(first, last, alignments, firstIdxAln, null);
-			String altConsensus = null;
-			if(normalPloidy>1 && localConsensus!=null) altConsensus = calculateLocalConsensus(first, last, alignments, firstIdxAln, localConsensus);
-			if(first == debugFirst) System.out.println("AssemblyPathReadsAligner. Active region. Coords "+first+" "+last+" ref: "+currentConsensus+" localCon: "+localConsensus+" alt: "+altConsensus);
-			CalledGenomicVariant call = buildCall(sequenceName, first, currentConsensus, localConsensus, altConsensus);
-			if(first == debugFirst) System.out.println("AssemblyPathReadsAligner. Active region. Coords "+first+" "+last+" Indel call first "+call.getFirst()+" alleles: "+call.getAlleles()[0]+" "+call.getAlleles()[1]);
-			//TODO: check if it is worth to return homozygous reference calls
-			if(!call.isUndecided() && !call.isHomozygousReference()) answer.add(call);
-		}
-		return answer;
-	}
-	private List<GenomicRegion> calculateActiveSegments(String sequenceName, List<ReadAlignment> alignments) {
-		//Extract indel calls adding one bp on the sides for insertions
-		List<GenomicRegion> rawRegions = new ArrayList<GenomicRegion>();
-		for(ReadAlignment aln:alignments) {
-			Map<Integer,GenomicVariant> indelCalls = aln.getIndelCalls();
-			if(indelCalls==null) continue;
-			for(GenomicVariant indelCall:indelCalls.values()) {
-				if(indelCall.length()>10) {
-					//if(indelCall.length()>100) System.out.println("WARN: Long indel from alignment: "+aln + "coordinates: "+indelCall.getFirst()+"-"+indelCall.getLast()+" Ignoring.");
-					continue;
-				}
-				if(indelCall.getLast()-indelCall.getFirst()>1) rawRegions.add(new GenomicRegionImpl(sequenceName, indelCall.getFirst(), indelCall.getLast()));
-				else rawRegions.add(new GenomicRegionImpl(sequenceName, indelCall.getFirst()-1, indelCall.getLast()+1));
-			}
-			
-		}
-		if(rawRegions.size()<2) return rawRegions;
-		//Merge overlapping regions
-		Collections.sort(rawRegions,GenomicRegionPositionComparator.getInstance());
-		List<GenomicRegion> mergedRegions = new ArrayList<GenomicRegion>();
-		GenomicRegionImpl nextRegion = (GenomicRegionImpl)rawRegions.get(0);
-		int countSupport = 1;
-		for(GenomicRegion rawRegion: rawRegions) {
-			if(GenomicRegionSpanComparator.getInstance().span(nextRegion, rawRegion) ) {
-				nextRegion.setLast(Math.max(nextRegion.getLast(), rawRegion.getLast()));
-				countSupport++;
-			} else {
-				//if(nextRegion.length()>20) System.out.println("Adding long region "+nextRegion.getSequenceName()+":"+nextRegion.getFirst()+"-"+nextRegion.getLast()+" "+nextRegion.length()+" support: "+countSupport);
-				if(countSupport>=5) mergedRegions.add(nextRegion);
-				nextRegion = (GenomicRegionImpl)rawRegion;
-				countSupport=1;
-			}
-		}
-		//if(nextRegion.length()>20) System.out.println("Adding long region "+nextRegion.getSequenceName()+":"+nextRegion.getFirst()+"-"+nextRegion.getLast()+" "+nextRegion.length()+" support: "+countSupport);
-		if(countSupport>=5) mergedRegions.add(nextRegion);
-		return mergedRegions;
-	}
-
-	private String calculateLocalConsensus(int first, int last, List<ReadAlignment> alignments, int firstIdxAln, String consensusAllele) {
-		int debugFirst = -1;
-		Map<Integer,List<String>> alleleCallsByLength = new HashMap<Integer, List<String>>();
-		List<String> allCalls = new ArrayList<String>();
-		int count = 0;
-		for(int i=firstIdxAln;i<alignments.size();i++) {
-			ReadAlignment aln = alignments.get(i);
-			if(aln.getFirst()>last) break;
-			PileupAlleleCall pileupCall = aln.getAlleleCall(first, last);
-			if(pileupCall==null) continue;
-			String callStr = pileupCall.getAlleleString();
-			if(first == debugFirst) System.out.println("AssemblyPathReadsAligner. Coords "+first+" "+last+" ref: "+consensusAllele+" next all: "+callStr+" read: "+aln.getReadName()+" eqCon: "+callStr.equals(consensusAllele)+" currAltcount: "+count);
-			if(consensusAllele!=null && callStr.equals(consensusAllele)) continue;
-			count++;
-			List<String> lengthCalls = alleleCallsByLength.computeIfAbsent(callStr.length(), (v)->new ArrayList<String>());
-			lengthCalls.add(callStr);
-			allCalls.add(callStr);
-		}
-		//if(first < 10000) System.out.println("Active site: "+first +" "+last+" Alignments: "+count);
-		if(count<5) return null;
-		List<String> maxLength = null;
-		for(List<String> nextList:alleleCallsByLength.values()) {
-			if(maxLength==null || maxLength.size()<nextList.size()) {
-				maxLength = nextList;
-			}
-		}
-		if(maxLength==null) return null;
-		//Double check that the majority length actually has at least half of the total reads
-		if(count <10 && maxLength.size()<0.8*count) return null;
-		if(2*maxLength.size()<count) {
-			if(last-first+1>=8) {
-				if(first == debugFirst) System.out.println("DeBruijn consensus for active site: "+first +" "+last+" calls: "+allCalls);
-				String assembly = makeDeBruijnConsensus(last-first+1, allCalls);
-				return assembly;
-			}
-			return null;
-		}
-		String consensus = HammingSequenceDistanceMeasure.makeHammingConsensus(maxLength);
-		//if(first < 10000) System.out.println("Active site: "+first +" "+last+" Majority alleles: "+maxLength+" consensus "+consensus);
-		return consensus;
-	}
-
-	private String makeDeBruijnConsensus(int currentLength, List<String> allCalls) {
-		KmersMap kmersMap = new DefaultKmersMapImpl();
-		CountsRankHelper<String> firstKmerCounts = new CountsRankHelper<String>();
-		CountsRankHelper<String> lastKmerCounts = new CountsRankHelper<String>();
-		int kmerLength = Math.max(6, currentLength/4);
-		kmerLength = Math.min(kmerLength, 15);
-		int minCallLength = allCalls.get(0).length();
-		int maxCallLength = 0;
-		List<Integer> lengths = new ArrayList<Integer>(allCalls.size());
-		for(String call:allCalls) {
-			minCallLength = Math.min(minCallLength, call.length());
-			maxCallLength = Math.max(maxCallLength, call.length());
-			lengths.add(call.length());
-			int last = call.length()-kmerLength;
-			for(int i=0;i<=last;i++) {
-				String kmer = call.substring(i,i+kmerLength);
-				kmersMap.addOcurrance(kmer);
-				if(i==0) firstKmerCounts.add(kmer);
-				else if (i==last) lastKmerCounts.add(kmer);
-			}
-		}
-		if(firstKmerCounts.getNumDifferent()==0 || lastKmerCounts.getNumDifferent()==0) return null;
-		Collections.sort(lengths);
-		int medianCallLength = lengths.get(allCalls.size()/2);
-		
-		String bestKmerStart = firstKmerCounts.selectBest(1).keySet().iterator().next();
-		String bestKmerEnd = lastKmerCounts.selectBest(1).keySet().iterator().next();
-		//System.out.println("First kmer: "+bestKmerStart+" lastKmer: "+bestKmerEnd+" total calls: "+allCalls.size()+" median length: "+medianCallLength+" maxlength: "+maxCallLength+" minlength: "+minCallLength);
-		DeBruijnGraphExplorationMiniAssembler miniAssembler = new DeBruijnGraphExplorationMiniAssembler(kmersMap, allCalls.size()/3);
-		String assembly = miniAssembler.assemble(bestKmerStart, bestKmerEnd, medianCallLength-1, medianCallLength, maxCallLength);
-		//System.out.println("Assembly: "+assembly);
-		return assembly;
-	}
-
-	private CalledGenomicVariant buildCall(String sequenceName, int first, String currentConsensus, String localConsensus, String altConsensus) {
-		boolean debug = first == -1;
-		
-		List<String> alleles = new ArrayList<String>(2);
-		boolean hetero = localConsensus!=null && altConsensus!=null && localConsensus.length()!=altConsensus.length();
-		if(localConsensus!=null && currentConsensus.length()!=localConsensus.length() && currentConsensus.length()<200 && localConsensus.length()<200) {
-			//Shrinking variant to real indel
-			int [] indelCoords = calculateIndelCoords(currentConsensus,localConsensus);
-			if(indelCoords != null && indelCoords[0]>1 && indelCoords[1]<currentConsensus.length()-1) {
-				alleles.add(currentConsensus.substring(indelCoords[0],indelCoords[1]));
-				alleles.add(localConsensus.substring(indelCoords[2],indelCoords[3]));
-				first+=indelCoords[0];
-			}
-		} 
-		if(alleles.size()==0) {
-			alleles.add(currentConsensus);
-			if(localConsensus!=null && !localConsensus.equals(currentConsensus)) alleles.add(localConsensus);
-			if(hetero && !altConsensus.equals(currentConsensus)) {
-				alleles.add(altConsensus);
-			}
-		}
-		
-		if(debug) System.out.println("AssemblyPathReadsAligner. First: "+first+" alleles: "+alleles);
-		GenomicVariantImpl variant = new GenomicVariantImpl(sequenceName, first, alleles);
-		CalledGenomicVariantImpl call;
-		if (hetero) call = new CalledGenomicVariantImpl(variant, CalledGenomicVariant.GENOTYPE_HETERO);
-		else if(alleles.size()==1) call = new CalledGenomicVariantImpl(variant, CalledGenomicVariant.GENOTYPE_HOMOREF);
-		else call = new CalledGenomicVariantImpl(variant, CalledGenomicVariant.GENOTYPE_HOMOALT);
-		return call;
-	}
-	private int[] calculateIndelCoords(String currentConsensus, String localConsensus) {
-		PairwiseAlignerSimpleGap aligner = new PairwiseAlignerSimpleGap();
-		PairwiseAlignment alignment = aligner.calculateAlignment(currentConsensus, localConsensus);
-		return calculateLimitsIndel(alignment.getAlignedSequence1(),alignment.getAlignedSequence2());
-	}
-	private int[] calculateLimitsIndel(String alignedSequence1, String alignedSequence2) {
-		int [] answer = new int[4];
-		boolean foundGap = false;
-		boolean previousGap = false;
-		int j=0;
-		int k=0;
-		for(int i=0;i<alignedSequence1.length();i++) {
-			char c1 = alignedSequence1.charAt(i);
-			char c2 = alignedSequence2.charAt(i);
-			if(c1==LimitedSequence.GAP_CHARACTER || c2 == LimitedSequence.GAP_CHARACTER) {
-				if(i==0 || i==alignedSequence1.length()-1) return null; 
-				if(!foundGap) {
-					answer[0]=j;
-					answer[2]=k;
-					foundGap= true;
-				}
-				previousGap = true;
-			} else if(previousGap) {
-				answer[1]=j;
-				answer[3]=k;
-				previousGap = false;
-			}
-			if(c1!=LimitedSequence.GAP_CHARACTER) j++;
-			if(c2!=LimitedSequence.GAP_CHARACTER) k++;
-		}
-		answer[1]++;
-		answer[3]++;
-		if(!foundGap) return null;
-		if(answer[0]>=answer[1] || answer[2]>=answer[3]) return null;
-		return answer;
-	}
-	private String calculateVariantSegment(ReadAlignment alignment, GenomicVariant indelReadCall, CalledGenomicVariant calledVariant, int normalPloidy) {
-		//Check that indel call is contained
-		if(calledVariant.getFirst()>indelReadCall.getFirst()) return null;
-		if(calledVariant.getLast()<indelReadCall.getLast()) return null;
-		//String readName = alignment.getReadName();
-		PileupAlleleCall extendedReadCall = alignment.getAlleleCall(calledVariant.getFirst(), calledVariant.getLast());
-		if(extendedReadCall==null) return null;
-		String [] alleles = calledVariant.getAlleles();
-		if(alleles.length<2) return null;
-		String majorAllele = calledVariant.isHomozygousReference()?alleles[0]:alleles[1];
-		String secondAllele = calledVariant.isHomozygousReference()?alleles[1]:alleles[0];
-		if(alleles.length>2) secondAllele = alleles[2];
-		
-		
-		String extendedCallStr = extendedReadCall.getAlleleString();
-		//if(readName.equals("ref1M_977918_0")) System.out.println("CorrectRead. Read: "+readName+" indel coords: "+indelReadCall.getFirst()+"-"+indelReadCall.getLast()+" variant coords "+calledVariant.getFirst()+"-"+calledVariant.getLast()+" major allele "+majorAllele);
-		//if(readName.equals("ref1M_977918_0")) System.out.println("CorrectRead. Read: "+readName+" indel coords: "+indelReadCall.getFirst()+"-"+indelReadCall.getLast()+" variant coords "+calledVariant.getFirst()+"-"+calledVariant.getLast()+" secnd allele "+secondAllele);
-		//if(readName.equals("ref1M_977918_0")) System.out.println("CorrectRead. Read: "+readName+" indel coords: "+indelReadCall.getFirst()+"-"+indelReadCall.getLast()+" variant coords "+calledVariant.getFirst()+"-"+calledVariant.getLast()+" extendedcall "+extendedCallStr);
-		if(majorAllele.equals(extendedCallStr)) return null;
-		if(normalPloidy>1 && secondAllele.equals(extendedCallStr)) return null;
-		//TODO: Take into account heterozygosity
-		String bestAllele = majorAllele;
-		int refOffsetLeft = indelReadCall.getFirst()-calledVariant.getFirst()+1;
-		if(refOffsetLeft>=10) return null;
-		int bestAlleleStart = refOffsetLeft;
-		//int bestAlleleEnd = bestAllele.length()-refOffsetRight;
-		if(bestAlleleStart>=bestAllele.length()) return null;
-		String answer = bestAllele.substring(bestAlleleStart);
-		if(answer.length()>=10) return null;
-		//System.out.println("CorrectRead. Read: "+readName+" indel coords: "+indelReadCall.getFirst()+"-"+indelReadCall.getLast()+" variant coords "+calledVariant.getFirst()+"-"+calledVariant.getLast()+" major allele "+majorAllele+" refOffsetLeft: "+refOffsetLeft+" best allele start: "+bestAlleleStart+" extended call "+extendedCallStr);
-		//if(bestAlleleStart<0) throw new RuntimeException("CorrectRead. Read: "+readName+" indel coords: "+indelReadCall.getFirst()+"-"+indelReadCall.getLast()+" variant coords "+calledVariant.getFirst()+"-"+calledVariant.getLast()+" major allele "+majorAllele+" refOffsetLeft: "+refOffsetLeft+" best allele start: "+bestAlleleStart+" extended call "+extendedCallStr);
-		//if(readName.equals("ref1M_977918_0")) System.out.println("CorrectRead. Read: "+readName+" indel coords: "+indelReadCall.getFirst()+"-"+indelReadCall.getLast()+" consensus segment "+answer);
-		return answer;
 	}
 	private List<ReadAlignment> alignInternalPaths(AssemblyGraph graph, AssemblyPath path, int numThreads) {
 		int debugIdx = -1;

@@ -219,7 +219,12 @@ public class MinimizersUngappedSearchHitsClustersFinder implements UngappedSearc
 	}*/
 	
 	public static UngappedSearchHitsCluster findBestKmersCluster (int subjectLength, Map<Integer, Long> codesSubject, int queryLength, Map<Integer, Long> codesQuery, int kmerLength) {
-		List<UngappedSearchHit> initialKmerHits = alignKmerCodes(codesSubject, codesQuery, kmerLength);
+		Map<Long, List<Integer>> reverseSubjectMap = calculateReverseList(codesSubject);
+		return findBestKmersCluster(subjectLength, queryLength, reverseSubjectMap, codesQuery, kmerLength);
+	}
+	
+	public static UngappedSearchHitsCluster findBestKmersCluster (int subjectLength, int queryLength, Map<Long, List<Integer>> reverseSubjectMap, Map<Integer, Long> codesQuery, int kmerLength) {	
+		List<UngappedSearchHit> initialKmerHits = alignKmerCodes(reverseSubjectMap, codesQuery, kmerLength);
 		//System.out.println("Number of kmer hits: "+initialKmerHits.size());
 		if(initialKmerHits.size()==0) return null;
 		
@@ -235,12 +240,15 @@ public class MinimizersUngappedSearchHitsClustersFinder implements UngappedSearc
 		}
 		
 	}
-	private static List<UngappedSearchHit> alignKmerCodes(Map<Integer, Long> codesSubject, Map<Integer, Long> codesQuery, int kmerLength) {
+	public static Map<Long, List<Integer>> calculateReverseList(Map<Integer, Long> codesSubject) {
 		Map<Long,List<Integer>> reverseSubjectMap = new HashMap<Long, List<Integer>>();
 		for(Map.Entry<Integer, Long> entry:codesSubject.entrySet()) {
 			List<Integer> starts = reverseSubjectMap.computeIfAbsent(entry.getValue(), v->new ArrayList<Integer>());
 			starts.add(entry.getKey());
 		}
+		return reverseSubjectMap;
+	}
+	private static List<UngappedSearchHit> alignKmerCodes(Map<Long, List<Integer>> reverseSubjectMap, Map<Integer, Long> codesQuery, int kmerLength) {
 		List<UngappedSearchHit> initialKmerHits = new ArrayList<UngappedSearchHit>();
 		for(int i:codesQuery.keySet()) {
 			Long codeRead = codesQuery.get(i);
