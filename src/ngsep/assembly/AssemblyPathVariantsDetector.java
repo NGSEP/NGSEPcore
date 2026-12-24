@@ -38,6 +38,7 @@ public class AssemblyPathVariantsDetector {
 	
 	private Logger log = Logger.getAnonymousLogger();
 	private int numThreads = 1;
+	private boolean skipSNVDetection = false;
 	
 	
 	
@@ -54,8 +55,13 @@ public class AssemblyPathVariantsDetector {
 	public void setNumThreads(int numThreads) {
 		this.numThreads = numThreads;
 	}
-
-
+	public boolean isSkipSNVDetection() {
+		return skipSNVDetection;
+	}
+	public void setSkipSNVDetection(boolean skipSNVDetection) {
+		this.skipSNVDetection = skipSNVDetection;
+	}
+	
 	public List<CalledGenomicVariant> callIndels(String sequenceName, String consensus, List<ReadAlignment> alignments) {
 		List<CalledGenomicVariant> allCalls = callVariants(sequenceName, consensus, alignments);
 		List<CalledGenomicVariant> indels = new ArrayList<CalledGenomicVariant>();
@@ -72,6 +78,7 @@ public class AssemblyPathVariantsDetector {
 		SingleSampleVariantPileupListener variantCaller = new SingleSampleVariantPileupListener();
 		variantCaller.setGenome(genome);
 		variantCaller.setLogErrorProbIndel(SingleSampleVariantPileupListener.DEF_LOG_ERROR_PROB_INDEL_ONT);
+		variantCaller.setSkipSNVDetection(skipSNVDetection);
 		generator.setLog(log);
 		generator.setGenome(genome);
 		generator.setMaxAlnsPerStartPos(0);

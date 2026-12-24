@@ -73,6 +73,7 @@ public class SingleSampleVariantPileupListener implements PileupListener {
 	// Parameters only for listener mode
 	private GenomicRegionSortedCollection<GenomicVariant> inputVariants = new GenomicRegionSortedCollection<GenomicVariant>();
 	private Sample sample = new Sample(DEF_SAMPLE_ID);
+	private boolean skipSNVDetection = false;
 	
 	private static int posPrint = -1;
 	
@@ -172,6 +173,12 @@ public class SingleSampleVariantPileupListener implements PileupListener {
 	public void setInputVariants(GenomicRegionSortedCollection<GenomicVariant> inputVariants) {
 		this.inputVariants = inputVariants;
 	}
+	public boolean isSkipSNVDetection() {
+		return skipSNVDetection;
+	}
+	public void setSkipSNVDetection(boolean skipSNVDetection) {
+		this.skipSNVDetection = skipSNVDetection;
+	}
 	public List<CalledGenomicVariant> getCalledVariants() {
 		List<CalledGenomicVariant> filteredCalls = new ArrayList<CalledGenomicVariant>();
 		String lastSeqName = null;
@@ -255,7 +262,8 @@ public class SingleSampleVariantPileupListener implements PileupListener {
 		if(referenceAllele.length()>1) {
 			calledVar = discoverVariantWithSpan(pileup, referenceAllele);
 		} else {
-			calledVar = discoverSNV(pileup, referenceAllele.charAt(0));
+			if (!skipSNVDetection) calledVar = discoverSNV(pileup, referenceAllele.charAt(0));
+			else return null;
 		}
 		if(pileup.getPosition()==posPrint && calledVar!=null) System.out.println("New candidate variant at "+calledVar.getSequenceName()+":"+calledVar.getFirst()+". Type: "+calledVar.getType()+" undecided: "+calledVar.isUndecided()+" homoref: "+calledVar.isHomozygousReference()+" quality: "+calledVar.getGenotypeQuality());
 		//Ignore call if it is not variant with enough quality. To change if the genotype all function is brought back

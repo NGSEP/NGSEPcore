@@ -40,6 +40,7 @@ public class ConsensusBuilderBidirectionalWithPolishing implements ConsensusBuil
 	public static final int DEF_NUM_THREADS = 1;
 	
 	private String sequenceNamePrefix = "Contig";
+	private boolean skipSNVDetection = false;
 	
 	private int numThreads = DEF_NUM_THREADS;
 	public Logger getLog() {
@@ -64,6 +65,12 @@ public class ConsensusBuilderBidirectionalWithPolishing implements ConsensusBuil
 
 	public void setNumThreads(int numThreads) {
 		this.numThreads = numThreads;
+	}
+	public boolean isSkipSNVDetection() {
+		return skipSNVDetection;
+	}
+	public void setSkipSNVDetection(boolean skipSNVDetection) {
+		this.skipSNVDetection = skipSNVDetection;
 	}
 
 	@Override
@@ -92,6 +99,7 @@ public class ConsensusBuilderBidirectionalWithPolishing implements ConsensusBuil
 		AssemblyPathVariantsDetector pathVD = new AssemblyPathVariantsDetector();
 		pathVD.setLog(log);
 		pathVD.setNumThreads(numThreads);
+		pathVD.setSkipSNVDetection(skipSNVDetection);
 		StringBuilder rawConsensus = new StringBuilder(path.getConsensus());
 		for(ReadAlignment aln:alignments) aln.setSequenceName(sequenceName);
 		List<CalledGenomicVariant> variants = pathVD.callVariants(sequenceName, path.getConsensus(), alignments);

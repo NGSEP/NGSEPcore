@@ -113,6 +113,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 		ConsensusBuilderBidirectionalWithPolishing consensusBuilder = new ConsensusBuilderBidirectionalWithPolishing();
 		consensusBuilder.setLog(log);
 		consensusBuilder.setNumThreads(numThreads);
+		consensusBuilder.setSkipSNVDetection(true);
 		Map<Integer,AssemblyPath> selectedPathsMap = new HashMap<Integer, AssemblyPath>(paths.size());
 		QualifiedSequenceList selectedPathsQS = new QualifiedSequenceList();
 		Map<Integer,List<CalledGenomicVariant>> selectedPathsCalledIndels = new HashMap<Integer, List<CalledGenomicVariant>>(paths.size());
