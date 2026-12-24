@@ -143,7 +143,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 				Collections.sort(pathIndels,GenomicRegionPositionComparator.getInstance());
 				List<CalledGenomicVariant> selectedIndels = new ArrayList<CalledGenomicVariant>();
 				for(CalledGenomicVariant calledIndel:pathIndels) {
-					if(calledIndel.getFirst()>3340000 && calledIndel.getFirst()<3350000) System.out.println("Next indel: "+calledIndel.getFirst()+"-"+calledIndel.getLast()+" heterozygous: "+calledIndel.isHeterozygous()+" alleles: "+calledIndel.getAlleles().length);
+					//if(calledIndel.getFirst()>3340000 && calledIndel.getFirst()<3350000) System.out.println("Next indel: "+calledIndel.getFirst()+"-"+calledIndel.getLast()+" heterozygous: "+calledIndel.isHeterozygous()+" alleles: "+calledIndel.getAlleles().length);
 					if(calledIndel.isHeterozygous()) continue;
 					if(calledIndel.getAlleles().length<2) {
 						log.warning("Filtered indel with only one allele: "+calledIndel.getFirst()+" "+calledIndel.getLast()+" genotype: "+calledIndel.getCalledAlleles()[0]+" allele: "+calledIndel.getAlleles()[0]+" homoref: "+calledIndel.isHomozygousReference()+" undecided: "+calledIndel.isUndecided());
@@ -264,52 +264,47 @@ public class AlignmentBasedIndelErrorsCorrector {
 			int posRead = entry.getKey();
 			GenomicVariant readIndel = entry.getValue();
 			if(readIndel.length()>maxIndelLengthCorrection) continue;
-			if(posRead>=nextPos) {
-				//Apply homozygous indels not called in this alignment
-				for(;firstIndelPos<nI;firstIndelPos++) {
-					CalledGenomicVariant calledIndel = indels.get(firstIndelPos);
-					if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. ReadId: "+readId+" Next active indel: "+calledIndel.getFirst()+" "+calledIndel.getLast()+" lastRef: "+lastRef+" ref coords: "+readIndel.getFirst()+" "+readIndel.getLast()+" read limits: "+nextPos+" "+posRead+". read indel length: "+readIndel.length());
-					if(calledIndel.getFirst() > lastRef && calledIndel.getLast()<readIndel.getFirst()) {
-						Integer readPosStartVar = refToReadMap.get(calledIndel.getFirst());
-						Integer readPosEndVar = refToReadMap.get(calledIndel.getLast()); 
-						if(readPosStartVar!=null && readPosEndVar!=null && readPosStartVar > nextPos && readPosEndVar<posRead && readPosStartVar<readPosEndVar) {
-							String currentSegment = alignedRead.substring(readPosStartVar,readPosEndVar+1);
-							String correctedAllele = calledIndel.getCalledAlleles()[0];
-							if(Math.abs(currentSegment.length()-correctedAllele.length())>3) continue;
-							if(readId==debugIdx) System.out.println("AlignmentBasedErrorCorrection. Adding called indel for read: "+readId+" spanning "+readPosStartVar+" "+readPosEndVar+" segment: "+currentSegment+" alleles var: "+calledIndel.getAlleles()[0]+" "+calledIndel.getAlleles()[1]+" called allele: "+correctedAllele);
-							correctedRead.append(alignedRead.substring(nextPos, readPosStartVar));
-							correctedRead.append(correctedAllele);
-							nextPos = readPosEndVar+1;
+			if(nextPos>posRead) continue;
+			//Apply homozygous indels not called in this alignment
+			for(;firstIndelPos<nI;firstIndelPos++) {
+				CalledGenomicVariant calledIndel = indels.get(firstIndelPos);
+				if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. ReadId: "+readId+" Next active indel: "+calledIndel.getFirst()+" "+calledIndel.getLast()+" lastRef: "+lastRef+" ref coords: "+readIndel.getFirst()+" "+readIndel.getLast());
+				if(calledIndel.getFirst() >= lastRef && calledIndel.getFirst()<readIndel.getLast()) {
+					Integer readPosStartVar = refToReadMap.get(calledIndel.getFirst());
+					Integer readPosEndVar = refToReadMap.get(calledIndel.getLast()); 
+					if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. ReadId: "+readId+" Next active indel: "+calledIndel.getFirst()+" "+calledIndel.getLast()+" read coords: "+readPosStartVar+"-"+readPosEndVar+" read limits: "+nextPos+" "+posRead+". read indel length: "+readIndel.length());
+					if(readPosStartVar!=null && readPosEndVar!=null && readPosStartVar<readPosEndVar && readPosStartVar >= nextPos && readPosStartVar<=posRead ) {
+						String currentSegment = alignedRead.substring(readPosStartVar,readPosEndVar+1);
+						String correctedAllele = calledIndel.getCalledAlleles()[0];
+						int diff = Math.abs(currentSegment.length()-correctedAllele.length());
+						if(diff>3) {
+							if(readId==debugIdx) System.out.println("AlignmentBasedErrorCorrection. Ignoring called indel for read: "+readId+" spanning "+readPosStartVar+" "+readPosEndVar+" segment: "+currentSegment+" alleles var: "+calledIndel.getAlleles()[0]+" "+calledIndel.getAlleles()[1]+" called allele: "+correctedAllele+" diff: "+diff);
+							continue;
 						}
-					} else if (calledIndel.getLast()>=readIndel.getFirst()) {
-						break;
-					}
-				}
-				String nextSegment = alignedRead.substring(nextPos, posRead+1);
-				if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. Read id: "+readId+" Next segment: "+nextSegment);
-				correctedRead.append(nextSegment);
-			}
-			nextPos = posRead+1;
-			//Correct if indel not called in this region
-			boolean correctIndel = true;
-			for(int j=firstIndelPos;j<nI;j++) {
-				GenomicRegion activeSegment = indels.get(j);
-				if(activeSegment.getLast()>=readIndel.getFirst()) {
-					correctIndel = (activeSegment.getFirst()>readIndel.getLast());
+						if(readId==debugIdx) System.out.println("AlignmentBasedErrorCorrection. Adding called indel for read: "+readId+" spanning "+readPosStartVar+" "+readPosEndVar+" segment: "+currentSegment+" alleles var: "+calledIndel.getAlleles()[0]+" "+calledIndel.getAlleles()[1]+" called allele: "+correctedAllele);
+						if (readPosStartVar>nextPos) correctedRead.append(alignedRead.substring(nextPos, readPosStartVar));
+						correctedRead.append(correctedAllele);
+						nextPos = readPosEndVar+1;
+					} else if(readId==debugIdx) System.out.println("AlignmentBasedErrorCorrection. Ignoring called indel for read: "+readId+" spanning "+readPosStartVar+" "+readPosEndVar);
+				} else if (calledIndel.getFirst()>=readIndel.getLast()) {
 					break;
 				}
 			}
-			if(correctIndel) {
-				if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. Read id: "+readId+" Correcting indel at: "+readIndel.getFirst()+" "+readIndel.getLast()+" length "+readIndel.length()+" outside active regions");
-				if(readIndel.getLast()==readIndel.getFirst()+1) {
-					//Insertion
-					nextPos +=readIndel.length();
-				} else {
-					//Deletion
-					String insertedBp = pathConsensus.substring(readIndel.getFirst(), readIndel.getLast()-1);
-					if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. Read id: "+readId+" Correcting deletion at: "+readIndel.getFirst()+" "+readIndel.getLast()+" length "+readIndel.length()+" inserted bp: "+insertedBp);
-					correctedRead.append(insertedBp);
-				}
+			if(nextPos>posRead) continue;
+			String nextSegment = alignedRead.substring(nextPos, posRead+1);
+			if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. Read id: "+readId+" Next segment: "+nextSegment);
+			correctedRead.append(nextSegment);
+			nextPos = posRead+1;
+			
+			if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. Read id: "+readId+" Correcting indel at: "+readIndel.getFirst()+" "+readIndel.getLast()+" length "+readIndel.length()+" outside active regions");
+			if(readIndel.getLast()==readIndel.getFirst()+1) {
+				//Insertion
+				nextPos +=readIndel.length();
+			} else {
+				//Deletion
+				String insertedBp = pathConsensus.substring(readIndel.getFirst(), readIndel.getLast()-1);
+				if(readId == debugIdx) System.out.println("AlignmentBasedErrorCorrection. Read id: "+readId+" Correcting deletion at: "+readIndel.getFirst()+" "+readIndel.getLast()+" length "+readIndel.length()+" inserted bp: "+insertedBp);
+				correctedRead.append(insertedBp);
 			}
 			lastRef = readIndel.getLast();
 		}
