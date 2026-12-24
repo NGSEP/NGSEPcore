@@ -76,7 +76,10 @@ public class ActiveIndelRegionsFinder {
 			//System.out.println("Updating active regions until: "+currentPos+" candidate: "+nextRegionCandidate+". Next region: "+rawRegion.getFirst()+"-"+rawRegion.getLast()+" support: "+countSupport);
 			if(nextRegionCandidate!=null /*&& !isSTR(nextRegionCandidate)*/ && GenomicRegionSpanComparator.getInstance().span(nextRegionCandidate, rawRegion) ) {
 				if(rawRegion.getLast()>nextRegionCandidate.getLast()) {
-					if(nextRegionCandidate instanceof GenomicVariantImpl) ((GenomicVariantImpl)nextRegionCandidate).setLast(rawRegion.getLast());
+					if(nextRegionCandidate instanceof GenomicVariantImpl) {
+						((GenomicVariantImpl)nextRegionCandidate).setLast(rawRegion.getLast());
+						((GenomicVariantImpl)nextRegionCandidate).setLength(nextRegionCandidate.getLast()-nextRegionCandidate.getFirst()+1);
+					}
 					else if(nextRegionCandidate instanceof GenomicRegionImpl) ((GenomicRegionImpl)nextRegionCandidate).setLast(rawRegion.getLast());
 				}	
 				countSupport++;
