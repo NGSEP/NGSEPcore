@@ -70,11 +70,11 @@ public class ActiveIndelRegionsFinder {
 	private void updateActiveRegions(int currentPos) {
 		if(currentPos<=lastPositionUpdate) return;
 		GenomicRegion rawRegion = rawRegions.peek();
-		//if(currentPos>4600 && currentPos<4800) System.out.println("Updating active regions until: "+currentPos+" . Raw regions: "+rawRegions.size());
+		//System.out.println("Updating active regions until: "+currentPos+" . Raw regions: "+rawRegions.size());
 		while(rawRegion != null && rawRegion.getFirst()<currentPos) {
 			rawRegions.remove();
-			//if(currentPos>4600 && currentPos<5000) System.out.println("Updating active regions until: "+currentPos+" candidate: "+nextRegionCandidate+". Next region: "+rawRegion.getFirst()+"-"+rawRegion.getLast()+" support: "+countSupport);
-			if(nextRegionCandidate!=null && GenomicRegionSpanComparator.getInstance().span(nextRegionCandidate, rawRegion) ) {
+			//System.out.println("Updating active regions until: "+currentPos+" candidate: "+nextRegionCandidate+". Next region: "+rawRegion.getFirst()+"-"+rawRegion.getLast()+" support: "+countSupport);
+			if(nextRegionCandidate!=null /*&& !isSTR(nextRegionCandidate)*/ && GenomicRegionSpanComparator.getInstance().span(nextRegionCandidate, rawRegion) ) {
 				if(rawRegion.getLast()>nextRegionCandidate.getLast()) {
 					if(nextRegionCandidate instanceof GenomicVariantImpl) ((GenomicVariantImpl)nextRegionCandidate).setLast(rawRegion.getLast());
 					else if(nextRegionCandidate instanceof GenomicRegionImpl) ((GenomicRegionImpl)nextRegionCandidate).setLast(rawRegion.getLast());
@@ -83,7 +83,7 @@ public class ActiveIndelRegionsFinder {
 			} else if (nextRegionCandidate==null) {
 				nextRegionCandidate = rawRegion;
 			} else {
-				//if(currentPos>4600 && currentPos<5000) System.out.println("Adding region "+nextRegionCandidate.getSequenceName()+":"+nextRegionCandidate.getFirst()+"-"+nextRegionCandidate.getLast()+" "+nextRegionCandidate.length()+" support: "+countSupport);
+				//System.out.println("Adding region "+nextRegionCandidate.getSequenceName()+":"+nextRegionCandidate.getFirst()+"-"+nextRegionCandidate.getLast()+" "+nextRegionCandidate.length()+" support: "+countSupport);
 				addActiveRegion (nextRegionCandidate);		
 				nextRegionCandidate = rawRegion;
 				countSupport=1;
@@ -91,12 +91,17 @@ public class ActiveIndelRegionsFinder {
 			rawRegion = rawRegions.peek();
 		}
 		if(nextRegionCandidate!=null && nextRegionCandidate.getLast()<currentPos) {
-			//if(currentPos>4600 && currentPos<5000) System.out.println("Adding region "+nextRegionCandidate.getSequenceName()+":"+nextRegionCandidate.getFirst()+"-"+nextRegionCandidate.getLast()+" "+nextRegionCandidate.length()+" support: "+countSupport);
+			//System.out.println("Adding region "+nextRegionCandidate.getSequenceName()+":"+nextRegionCandidate.getFirst()+"-"+nextRegionCandidate.getLast()+" "+nextRegionCandidate.length()+" support: "+countSupport);
 			addActiveRegion(nextRegionCandidate);
 			nextRegionCandidate = null;
 		}
 		lastPositionUpdate = currentPos;
 	}
+	private boolean isSTR(GenomicRegion r) {
+		if(!(r instanceof GenomicVariant)) return false;
+		return ((GenomicVariant)r).getType()==GenomicVariant.TYPE_STR;
+	}
+
 	public boolean isRegionInProgress() {
 		return nextRegionCandidate!=null;
 	}
@@ -120,6 +125,7 @@ public class ActiveIndelRegionsFinder {
 		GenomicRegion r = activePileup.get(0);
 		if(pileup.getPosition()==posPrint) System.out.println("Spanning region selected: "+r.getSequenceName()+":"+r.getFirst()+"-"+r.getLast());
 		pileup.setActiveRegion(r);
+		if(pileup.getPosition()==posPrint) System.out.println("Spanning region selected: "+r.getSequenceName()+":"+r.getFirst()+"-"+r.getLast()+" pileup ref span: "+pileup.getReferenceSpan());
 	}
 
 	public void setInputVariants(List<GenomicVariant> inputVariants) {
