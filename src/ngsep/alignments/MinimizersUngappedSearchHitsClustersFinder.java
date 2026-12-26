@@ -254,6 +254,7 @@ public class MinimizersUngappedSearchHitsClustersFinder implements UngappedSearc
 			Long codeRead = codesQuery.get(i);
 			List<Integer> subjectPosList = reverseSubjectMap.get(codeRead);
 			if(subjectPosList==null) continue;
+			if(subjectPosList.size()>20) continue;
 			for(int subjectPos:subjectPosList) {
 				UngappedSearchHit hit = new UngappedSearchHit(0 , subjectPos);
 				hit.setQueryStart(i);
