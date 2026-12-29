@@ -456,8 +456,10 @@ public class AlignmentsPileupGenerator {
 	private void endSequence() {
 		processPileups(currentReferenceLast+1);
 		processPendingPileups();
-		log.info("Processed sequence "+currentReferenceSequence.getName());
-		if(currentReferenceSequence!=null) for(PileupListener listener:listeners) listener.onSequenceEnd(currentReferenceSequence);
+		if(currentReferenceSequence!=null) {
+			log.info("Processed sequence "+currentReferenceSequence.getName());
+			for(PileupListener listener:listeners) listener.onSequenceEnd(currentReferenceSequence);
+		}
 		currentReferenceSequence=null;
 	}
 
