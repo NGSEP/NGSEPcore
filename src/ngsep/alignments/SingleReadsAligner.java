@@ -6,6 +6,7 @@ import java.util.List;
 
 import ngsep.genome.ReferenceGenome;
 import ngsep.main.CacheRegistry;
+import ngsep.main.TimeRecorder;
 import ngsep.sequences.DNAMaskedSequence;
 import ngsep.sequences.QualifiedSequence;
 import ngsep.sequences.RawRead;
@@ -94,6 +95,7 @@ public class SingleReadsAligner {
 	}
 	private List<ReadAlignment> findRawAlignments(QualifiedSequence read) {
 		boolean debug = false;
+		TimeRecorder recorder = new TimeRecorder();
 		if (debug) System.out.println("Read: "+read.getName()+" length: : "+read.getLength()+" Memory: "+CacheRegistry.usedMemory());
 		List<ReadAlignment> alignments = new ArrayList<>();
 		String readSeq = read.getCharacters().toString();
@@ -121,8 +123,8 @@ public class SingleReadsAligner {
 		if (debug) System.out.println("Read: "+read.getName()+" Reverse alignments: "+alnsR.size()+". Memory (Mbp): "+CacheRegistry.usedMemory());
 		for (ReadAlignment aln:alnsR) aln.setNegativeStrand(true);
 		alignments.addAll(alnsR);
-		
-		//System.out.println("Read: "+read.getName()+" total alignments: "+alignments.size());
+		long time = recorder.getTimeSinceLastEvent();
+		if (debug || time>5) System.out.println("Read: "+read.getName()+" total alignments: "+alignments.size()+" Time (s): "+recorder.getTimeSinceLastEvent());
 		String reverseQS = null;
 		if(qual!=null) {
 			reverseQS = new StringBuilder(qual).reverse().toString(); 

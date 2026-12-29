@@ -53,10 +53,10 @@ public class MinimapShortKmerCodesSamplingAlgorithm implements ShortKmerCodesSam
 			int minPos = -1;
 			Integer newHash = hashcodes[posLastKmerWindow];
 			boolean lastInRange = previousMinimizer!=null && previousMinimizerPos>=i;
-			if(lastInRange && (newHash==null || previousMinimizer < newHash)) {
+			if(lastInRange && (newHash==null || previousMinimizer <= newHash)) {
 				minimizerI = previousMinimizer;
 				minPos = previousMinimizerPos;
-			} else if (newHash!=null && (previousMinimizer==null || newHash <= previousMinimizer)) {
+			} else if (lastInRange && newHash!=null && (previousMinimizer==null || newHash < previousMinimizer)) {
 				minimizerI = newHash;
 				minPos = posLastKmerWindow;
 			}

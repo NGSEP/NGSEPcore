@@ -281,7 +281,7 @@ public class ReadsAligner {
 		initialize();
 		QualifiedSequenceList sequences = genome.getSequencesMetadata();
 		
-		pool = new ThreadPoolManager(numThreads, platform.isLongReads()?100:10000);
+		pool = new ThreadPoolManager(numThreads, platform.isLongReads()?10000:100000);
 		boolean paired = false;
 		PrintStream out = System.out;
 		if(outputFile!=null) out = new PrintStream(outputFile); 
