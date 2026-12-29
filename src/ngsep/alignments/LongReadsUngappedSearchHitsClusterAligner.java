@@ -312,6 +312,9 @@ public class LongReadsUngappedSearchHitsClusterAligner implements UngappedSearch
 		int minLength = Math.min(ql, sl);
 		int maxLength = Math.max(ql, sl);
 		if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Aligning segment of length "+ql+" of query to segment with length "+sl+" of subject \n"+queryStr+"\n"+subjectStr);
+		
+		if(type==1 && minLength>maxLengthFullPairwiseAlignment) return null;
+		if(type!=1 && minLength>maxLengthEndsPairwiseAlignment) return null;
 		PairwiseAlignment alignment = null;
 		if(type == 0 && subjectStr.endsWith(queryStr)) {
 			alignment = (new PairwiseAlignerNaive(true)).calculateAlignment(queryStr, subjectStr);
@@ -328,9 +331,9 @@ public class LongReadsUngappedSearchHitsClusterAligner implements UngappedSearch
 			if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Very large difference between segments. Trying naive alignment");
 			alignment = (new PairwiseAlignerNaive(type==0)).calculateAlignment(queryStr, subjectStr);
 		}
-		if(alignment==null && maxLength < minLength+11 ) {
-			//Try first with banded alignment if lengths are close
-			if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Trying banded alignment");
+		if(alignment==null && maxLength < minLength+11) {
+			//Try first with banded alignment if lengths are close and not too large
+			if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Trying banded alignment. Lengths: "+minLength+" "+maxLength);
 			PairwiseAlignerStaticBanded alignerB = new PairwiseAlignerStaticBanded();
 			alignerB.setForceStart2(type!=0);
 			alignerB.setForceEnd2(type!=2);
@@ -353,10 +356,10 @@ public class LongReadsUngappedSearchHitsClusterAligner implements UngappedSearch
 			}
 		}
 		if(alignment==null) {
-			if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Null alignment. Trying with aligner: "+aligner.getClass().getName());
+			if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Null alignment. Trying with aligner: "+aligner.getClass().getName()+ ". Lengths: "+minLength+" "+maxLength);
 			alignment = aligner.calculateAlignment(queryStr,subjectStr);
 		}
-		if(alignment==null && trySimpleGap && maxLength<maxLengthFullPairwiseAlignment ) {
+		if(alignment==null && trySimpleGap) {
 			if (subjectIdx == subjectIdxDebug && queryLength==queryLengthDebug) System.out.println("Null alignment. Trying single gap alignment");
 			alignment = (new PairwiseAlignerSimpleGap().calculateAlignment(queryStr, subjectStr));
 			double mismatchesAln = alignment.getMismatches();

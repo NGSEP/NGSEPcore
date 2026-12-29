@@ -36,7 +36,9 @@ import ngsep.alignments.ReadsAligner;
 import ngsep.genome.GenomicRegion;
 import ngsep.genome.GenomicRegionPositionComparator;
 import ngsep.genome.ReferenceGenome;
+import ngsep.main.CacheRegistry;
 import ngsep.main.ThreadPoolManager;
+import ngsep.main.TimeRecorder;
 import ngsep.sequences.DNASequence;
 import ngsep.sequences.QualifiedSequence;
 import ngsep.sequences.QualifiedSequenceList;
@@ -55,7 +57,6 @@ public class AlignmentBasedIndelErrorsCorrector {
 	private AssemblySequencesRelationshipFilter filter;
 	private int maxIndelLengthCorrection = 100;
 	private int numThreads=1;
-	private static Runtime runtime = Runtime.getRuntime();
 	
 	
 	
@@ -93,7 +94,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 	 * @param graph Input graph with reads
 	 */
 	public void correctErrors(AssemblyGraph graph, List<QualifiedSequence> sequences) {
-		long start = System.currentTimeMillis(); 
+		TimeRecorder recorder = new TimeRecorder(); 
 	
 		AssemblyGraph copyGraph = graph.buildSubgraph(null);
 		copyGraph.removeVerticesChimericReads();
@@ -129,8 +130,10 @@ public class AlignmentBasedIndelErrorsCorrector {
 			path.setSequenceName(sequenceName);
 			if(path.getPathLength()>10) {
 				consensusBuilder.makeConsensus(copyGraph, path);
+				//aligner.calculateConsensus(path);
 				List<ReadAlignment> alignments = aligner.alignPathReads(copyGraph, path, numThreads);
 				List<ReadAlignment> selectedAlns = new ArrayList<ReadAlignment>(alignments.size());
+				//List<ReadAlignment> selectedAlns = new ArrayList<ReadAlignment>();
 				for(ReadAlignment aln:alignments) {
 					int readId = aln.getReadNumber();
 					//if(pathId==1 && readId <100) System.out.println("AlignmentBasedIndelErrorsCorrector. Next read id: "+readId+". Next aln: "+aln);
@@ -143,11 +146,9 @@ public class AlignmentBasedIndelErrorsCorrector {
 				}
 				selectedPathsMap.put(pathId, path);
 				selectedPathsQS.add(new QualifiedSequence(sequenceName,path.getConsensus()));
-				long usedMemory = (runtime.totalMemory()-runtime.freeMemory())/1000000;
-				log.info("AlignmentBasedIndelErrorsCorrector. Correcting errors for reads aligned to path: "+path.getPathId()+" length: "+path.getPathLength()+" Memory (Mbp): "+usedMemory);
+				log.info("AlignmentBasedIndelErrorsCorrector. Correcting errors for reads aligned to path: "+path.getPathId()+" length: "+path.getPathLength()+" Memory (Mbp): "+CacheRegistry.usedMemory());
 				List<CalledGenomicVariant> pathIndels = pathVD.callIndels(sequenceName, path.getConsensus(), selectedAlns);
-				usedMemory = (runtime.totalMemory()-runtime.freeMemory())/1000000;
-				log.info("AlignmentBasedIndelErrorsCorrector. Called indels in path: "+path.getPathId()+": "+pathIndels.size()+" Memory (Mbp): "+usedMemory);
+				log.info("AlignmentBasedIndelErrorsCorrector. Called indels in path: "+path.getPathId()+": "+pathIndels.size()+" Memory (Mbp): "+CacheRegistry.usedMemory());
 				Collections.sort(pathIndels,GenomicRegionPositionComparator.getInstance());
 				List<CalledGenomicVariant> selectedIndels = new ArrayList<CalledGenomicVariant>();
 				for(CalledGenomicVariant calledIndel:pathIndels) {
@@ -168,24 +169,15 @@ public class AlignmentBasedIndelErrorsCorrector {
 			}
 			
 		}
-		long endAln = System.currentTimeMillis();
-		long timeAln = (endAln-start)/1000; 
-		long usedMemory = runtime.totalMemory()-runtime.freeMemory();
-		usedMemory/=1000000000;
 		int unaligned = n - alignedReadIds.size();
-		log.info("IndelErrorsCorrector. Aligned and corrected reads within paths: "+alignedReadIds.size()+" Unaligned: "+unaligned+". Time (s): "+timeAln+" Memory: "+usedMemory+" Correcting remaining reads.");
-		
+		log.info("IndelErrorsCorrector. Aligned and corrected reads within paths: "+alignedReadIds.size()+" Unaligned: "+unaligned+". Time (s): "+recorder.getTimeSinceLastEvent()+" Memory (Mbp): "+CacheRegistry.usedMemory()+" Correcting remaining reads.");
+		recorder.recordTime();
 		correctRemainingReads(copyGraph, selectedPathsMap, selectedPathsQS, selectedPathsCalledIndels, alignedReadIds);
-		long endCorr2 = System.currentTimeMillis();
-		long timeCorr2 = (endCorr2-endAln)/1000;
-		long timeTotal = (endCorr2-start)/1000;
-		usedMemory = runtime.totalMemory()-runtime.freeMemory();
-		usedMemory/=1000000000;
-		log.info("IndelErrorsCorrector. Aligned and corrected remaining reads. Time process: "+timeCorr2+" Total time error correction (s): "+timeTotal+" Memory: "+usedMemory);
+		log.info("IndelErrorsCorrector. Aligned and corrected remaining reads. Time process: "+recorder.getTimeSinceLastEvent()+" Total time error correction (s): "+recorder.getTotalTime()+" Memory: "+CacheRegistry.usedMemory());
 	}
 
 	private void correctErrors(AssemblyGraph graph, List<ReadAlignment> alignments, AssemblyPath path, List<CalledGenomicVariant> pathIndels, int [] sequencePaths) {
-		long start = System.currentTimeMillis();
+		TimeRecorder recorder = new TimeRecorder();
 		String pathConsensus = path.getConsensus();
 		
 		ThreadPoolManager poolCorrection = new ThreadPoolManager(numThreads, 4*numThreads);
@@ -218,10 +210,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 			// TODO Better handling
 			e.printStackTrace();
 		}
-		long time = (System.currentTimeMillis()-start)/1000;
-		long usedMemory = runtime.totalMemory()-runtime.freeMemory();
-		usedMemory/=1000000000;
-		log.info("IndelErrorsCorrector. Corrected reads aligned to path: "+path.getPathId()+" in "+time+" seconds. Memory: "+usedMemory);
+		log.info("IndelErrorsCorrector. Corrected reads aligned to path: "+path.getPathId()+" in "+recorder.getTimeSinceLastEvent()+" seconds. Memory: "+CacheRegistry.usedMemory());
 	}
 	
 	private void correctRead (QualifiedSequence read, ReadAlignment aln, String pathConsensus, List<CalledGenomicVariant> indels, int firstIndelPos, boolean chimeric) {
@@ -362,9 +351,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 		aligner.setNumThreads(numThreads);
 		aligner.initialize();
 		
-		long usedMemory = runtime.totalMemory()-runtime.freeMemory();
-		usedMemory/=1000000000;
-		log.info("IndelErrorsCorrector. Built minimizers for consensus sequences of: "+genome.getNumSequences()+" paths. Memory: "+usedMemory);
+		log.info("IndelErrorsCorrector. Built minimizers for consensus sequences of: "+genome.getNumSequences()+" paths. Memory (Mbp): "+CacheRegistry.usedMemory());
 		ThreadPoolManager poolAlign = new ThreadPoolManager(numThreads, 1000);
 		for(int i=0;i<n;i++) {
 			if(alignedReadIds.contains(i)) continue;
@@ -388,7 +375,10 @@ public class AlignmentBasedIndelErrorsCorrector {
 	}
 
 	private void correctRemainingReadProcess(Map<Integer,AssemblyPath> selectedPathsMap, ReadsAligner aligner, int id, QualifiedSequence seq, Map<Integer,List<CalledGenomicVariant>> selectedPathsCalledIndels, boolean chimeric) {
+		TimeRecorder recorder = new TimeRecorder();
 		List<ReadAlignment> alns = aligner.alignRead(new RawRead(seq.getName(), seq.getCharacters(), null));
+		if(id%100==0) log.info("Aligned remaining read "+id+". Memory (Mbp): "+CacheRegistry.usedMemory()+" time: "+recorder.getTimeSinceLastEvent()+" alns:"+alns);
+		recorder.recordTime();
 		if(alns.size()==0) {
 			System.out.println("Unaligned read "+seq.getName()+" to consensus");
 			return;
@@ -399,6 +389,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 		List<CalledGenomicVariant> calledIndelsPath = selectedPathsCalledIndels.get(pathId);
 		String pathConsensus = selectedPathsMap.get(pathId).getConsensus();
 		correctRead(seq, aln, pathConsensus, calledIndelsPath, 0, chimeric);
+		if(id%100==0) log.info("Aligned and corrected read "+id+". Time error correction: "+recorder.getTimeSinceLastEvent());
 	}
 	public static void main(String[] args) throws Exception {
 		AlignmentBasedIndelErrorsCorrector instance = new AlignmentBasedIndelErrorsCorrector();

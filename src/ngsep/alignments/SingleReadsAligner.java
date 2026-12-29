@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 
 import ngsep.genome.ReferenceGenome;
+import ngsep.main.CacheRegistry;
 import ngsep.sequences.DNAMaskedSequence;
 import ngsep.sequences.QualifiedSequence;
 import ngsep.sequences.RawRead;
@@ -93,7 +94,7 @@ public class SingleReadsAligner {
 	}
 	private List<ReadAlignment> findRawAlignments(QualifiedSequence read) {
 		boolean debug = false;
-		if (debug) System.out.println("Read: "+read.getName()+" length: : "+read.getLength());
+		if (debug) System.out.println("Read: "+read.getName()+" length: : "+read.getLength()+" Memory: "+CacheRegistry.usedMemory());
 		List<ReadAlignment> alignments = new ArrayList<>();
 		String readSeq = read.getCharacters().toString();
 		String qual = read.getQualityScores();
@@ -106,18 +107,18 @@ public class SingleReadsAligner {
 		//Filter clusters together for forward and reverse
 		List<UngappedSearchHitsCluster> clustersF = hitClustersFinder.findHitClusters(readSeq);
 		double maxCount = calculateMaxCount(clustersF);
-		if (debug) System.out.println("Read: "+read.getName()+" Forward clusters: "+clustersF.size()+" max count F: "+maxCount);
+		if (debug) System.out.println("Read: "+read.getName()+" Forward clusters: "+clustersF.size()+" max count F: "+maxCount+". Memory (Mbp): "+CacheRegistry.usedMemory());
 		List<UngappedSearchHitsCluster> clustersR = hitClustersFinder.findHitClusters(reverseComplement);
 		double maxCountR = calculateMaxCount(clustersR);
-		if (debug) System.out.println("Read: "+read.getName()+" Reverse clusters: "+clustersR.size()+" max count R: "+maxCountR);
+		if (debug) System.out.println("Read: "+read.getName()+" Reverse clusters: "+clustersR.size()+" max count R: "+maxCountR+". Memory (Mbp): "+CacheRegistry.usedMemory());
 		maxCount = Math.max(maxCount, maxCountR);
 		double limitCount = Math.max(minClusterKmersCount, minProportionBestCount*maxCount);
-		if (debug) System.out.println("Read: "+read.getName()+" max count: "+maxCount+ " limitCount: "+limitCount);
+		if (debug) System.out.println("Read: "+read.getName()+" max count: "+maxCount+ " limitCount: "+limitCount+". Memory (Mbp): "+CacheRegistry.usedMemory());
 		List<ReadAlignment> alnsF = buildAlignments(readSeq, clustersF, limitCount);
-		if (debug) System.out.println("Read: "+read.getName()+" Forward alignments: "+alnsF.size());
+		if (debug) System.out.println("Read: "+read.getName()+" Forward alignments: "+alnsF.size()+". Memory (Mbp): "+CacheRegistry.usedMemory());
 		alignments.addAll(alnsF);
 		List<ReadAlignment> alnsR = buildAlignments(reverseComplement, clustersR, limitCount);
-		if (debug) System.out.println("Read: "+read.getName()+" Reverse alignments: "+alnsR.size());
+		if (debug) System.out.println("Read: "+read.getName()+" Reverse alignments: "+alnsR.size()+". Memory (Mbp): "+CacheRegistry.usedMemory());
 		for (ReadAlignment aln:alnsR) aln.setNegativeStrand(true);
 		alignments.addAll(alnsR);
 		

@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.logging.Logger;
 
 import ngsep.genome.ReferenceGenome;
+import ngsep.main.CacheRegistry;
 import ngsep.main.ThreadPoolManager;
 import ngsep.sequences.UngappedSearchHit;
 import ngsep.sequences.KmerSearchResultsCompressedTable;
@@ -138,8 +139,9 @@ public class MinimizersUngappedSearchHitsClustersFinder implements UngappedSearc
 		return buildHitClusters(query, false);
 	}
 	public List<UngappedSearchHitsCluster> buildHitClusters (CharSequence query, boolean extensiveKmersSearch) {
+		int queryLengthDebug = -1;
 		int queryLength = query.length();
-		//System.out.println("Mapping sequence with length: "+queryLength);
+		if(queryLength==queryLengthDebug) System.out.println("Mapping sequence with length: "+queryLength+" Memory(Mbp): "+CacheRegistry.usedMemory());
 		UngappedSearchHitsClusterBuilder clustersBuilder = new UngappedSearchHitsClusterBuilder();
 		Map<Integer,List<UngappedSearchHit>> hitsByReference;
 		if(extensiveKmersSearch) {
@@ -150,13 +152,13 @@ public class MinimizersUngappedSearchHitsClustersFinder implements UngappedSearc
 			//System.out.println("Searched "+codes.size()+" kmers of length: "+tableKmerLength+". Hit sequences: "+hitsByReference.size()+" first seq hits: "+hitsByReference.get(0).size());
 		}
 		else hitsByReference = kmerCodesTable.match(-1,query);
-		//System.out.println("Mapping sequence with length: "+queryLength+" references hits: "+hitsByReference.size());
+		if(queryLength==queryLengthDebug) System.out.println("Mapping sequence with length: "+queryLength+" references hits: "+hitsByReference.size()+" Memory(Mbp): "+CacheRegistry.usedMemory());
 		List<UngappedSearchHitsCluster> clusters = new ArrayList<UngappedSearchHitsCluster>();
 		double minRawHitsSize = Math.max(minRawHits, minProportionReadLength*query.length());
 		for (int sequenceIdx:hitsByReference.keySet()) {
 			int sequenceLength = genome.getSequenceByIndex(sequenceIdx).getLength();
 			List<UngappedSearchHit> totalHitsSubject = hitsByReference.get(sequenceIdx);
-			//System.out.println("Reference id: "+sequenceIdx+" total raw hits subject: "+totalHitsSubject.size());
+			if(queryLength==queryLengthDebug) System.out.println("Reference id: "+sequenceIdx+" total raw hits subject: "+totalHitsSubject.size()+" Min hits: "+minRawHitsSize);
 			//for(UngappedSearchHit hit: totalHitsSubject) if(hit.getQueryStart()>20000 && hit.getQueryStart()<27000) System.out.println("Next hit. "+hit.getQueryIdx()+" "+hit.getQuery()+" "+hit.getStart()+" "+hit.getWeight()+" "+(hit.getStart()-hit.getQueryIdx()));
 			//for(UngappedSearchHit hit: totalHitsSubject) if(hit.getSubjectStart()>50000 && hit.getSubjectStart()<70000) System.out.println("Next hit. "+hit.getQueryStart()+" "+hit.getSubjectStart()+" "+hit.getWeight()+" "+(hit.getSubjectStart()-hit.getQueryStart()));
 			Collections.sort(totalHitsSubject, (h1,h2)->h1.getSubjectStart()-h2.getSubjectStart());
@@ -169,29 +171,41 @@ public class MinimizersUngappedSearchHitsClustersFinder implements UngappedSearc
 				//}
 				if(cluster==null) {
 					cluster = new UngappedSearchHitsCluster(queryLength, sequenceIdx, sequenceLength, hit);
-					//System.out.println("Created first cluster. Evidence limits: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hit length: "+hit.getHitLength()+" weight: "+hit.getWeight());
+					if(queryLength==queryLengthDebug) System.out.println("Created first cluster. Evidence limits: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hit length: "+hit.getHitLength()+" weight: "+hit.getWeight());
 				} else if (!cluster.addKmerHit(hit, 0)) {
 					if (rawClusterKmers.size()>=minRawHitsSize) {
 						List<UngappedSearchHitsCluster> regionClusters = clustersBuilder.clusterRegionKmerAlns(queryLength, sequenceIdx, sequenceLength, rawClusterKmers);
-						//System.out.println("Qlen: "+query.length()+" next raw cluster inside "+cluster.getSubjectIdx()+": "+cluster.getSubjectPredictedStart()+" "+cluster.getSubjectPredictedEnd()+" evidence: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hits: "+rawClusterKmers.size()+" subclusters "+regionClusters.size());
+						if(queryLength==queryLengthDebug) System.out.println("Qlen: "+query.length()+" next raw cluster inside "+cluster.getSubjectIdx()+": "+cluster.getSubjectPredictedStart()+" "+cluster.getSubjectPredictedEnd()+" evidence: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hits: "+rawClusterKmers.size()+" subclusters "+regionClusters.size()+" Memory: "+CacheRegistry.usedMemory());
+						if(!extensiveKmersSearch) regionClusters = filterClusters(regionClusters,minRawHitsSize,queryLength);
 						clusters.addAll(regionClusters);
 					} 
-					//else System.out.println("Qlen: "+query.length()+" next raw small cluster discarded "+cluster.getSubjectIdx()+": "+cluster.getSubjectPredictedStart()+" "+cluster.getSubjectPredictedEnd()+" evidence: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hits: "+rawClusterKmers.size()+" limit: "+minRawHitsSize);
+					else if(queryLength==queryLengthDebug) System.out.println("Qlen: "+query.length()+" next raw small cluster discarded "+cluster.getSubjectIdx()+": "+cluster.getSubjectPredictedStart()+" "+cluster.getSubjectPredictedEnd()+" evidence: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hits: "+rawClusterKmers.size()+" limit: "+minRawHitsSize);
 					cluster = new UngappedSearchHitsCluster(queryLength, sequenceIdx, sequenceLength, hit);
 					rawClusterKmers.clear();
 				}
 				rawClusterKmers.add(hit);
 			}
+			if(queryLength==queryLengthDebug) System.out.println("Reference id: "+sequenceIdx+" last raw hits: "+rawClusterKmers.size()+" Min hits: "+minRawHitsSize);
 			if(cluster!=null && rawClusterKmers.size()>=minRawHitsSize) {
 				List<UngappedSearchHitsCluster> regionClusters = clustersBuilder.clusterRegionKmerAlns(queryLength, sequenceIdx, sequenceLength, rawClusterKmers);
-				//System.out.println("Qlen: "+query.length()+" next raw cluster "+cluster.getSubjectIdx()+": "+cluster.getSubjectPredictedStart()+" "+cluster.getSubjectPredictedEnd()+" evidence: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hits: "+cluster.getCountKmerHitsCluster()+" subclusters "+regionClusters.size());
+				if(queryLength==queryLengthDebug) System.out.println("Qlen: "+query.length()+" next raw cluster "+cluster.getSubjectIdx()+": "+cluster.getSubjectPredictedStart()+" "+cluster.getSubjectPredictedEnd()+" evidence: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hits: "+cluster.getCountKmerHitsCluster()+" subclusters "+regionClusters.size()+" Memory: "+CacheRegistry.usedMemory());
+				if(!extensiveKmersSearch) regionClusters = filterClusters(regionClusters,minRawHitsSize,queryLength);
 				clusters.addAll(regionClusters);
 			}
-			//else System.out.println("Qlen: "+query.length()+" next raw small cluster discarded "+cluster.getSubjectIdx()+": "+cluster.getSubjectPredictedStart()+" "+cluster.getSubjectPredictedEnd()+" evidence: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hits: "+rawClusterKmers.size()+" limit: "+minRawHitsSize);
-			//System.out.println("Reference id: "+sequenceIdx+" total clusters: "+clusters.size());
+			else if(queryLength==queryLengthDebug) System.out.println("Qlen: "+query.length()+" next raw small cluster discarded "+cluster.getSubjectIdx()+": "+cluster.getSubjectPredictedStart()+" "+cluster.getSubjectPredictedEnd()+" evidence: "+cluster.getSubjectEvidenceStart()+" "+cluster.getSubjectEvidenceEnd()+" hits: "+rawClusterKmers.size()+" limit: "+minRawHitsSize);
+			if(queryLength==queryLengthDebug) System.out.println("Reference id: "+sequenceIdx+" total clusters: "+clusters.size());
 		}
-		//System.out.println("Final number of clusters: "+clusters.size());
+		if(queryLength==queryLengthDebug) System.out.println("Final number of clusters: "+clusters.size());
 		return clusters;
+	}
+	private List<UngappedSearchHitsCluster> filterClusters(List<UngappedSearchHitsCluster> regionClusters, double minRawHitsSize, int queryLength) {
+		List<UngappedSearchHitsCluster> answer = new ArrayList<UngappedSearchHitsCluster>();
+		for(UngappedSearchHitsCluster cluster:regionClusters) {
+			if(cluster.getCountKmerHitsCluster()<minRawHitsSize) continue;
+			if(cluster.getQueryEvidenceEnd()-cluster.getQueryEvidenceStart()<0.1*queryLength) continue;
+			answer.add(cluster);
+		}
+		return answer;
 	}
 	/*public static UngappedSearchHitsCluster findBestKmersCluster (CharSequence subjectSequence, int subjectFirst, int subjectLast, CharSequence querySequence, int queryFirst, int queryLast, int kmerLength) {
 		Map<Integer,Long> codesSubject = KmersExtractor.extractDNAKmerCodesAsMap(subjectSequence, kmerLength, subjectFirst, subjectLast);
