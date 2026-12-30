@@ -180,7 +180,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 		TimeRecorder recorder = new TimeRecorder();
 		String pathConsensus = path.getConsensus();
 		
-		ThreadPoolManager poolCorrection = new ThreadPoolManager(numThreads, 4*numThreads);
+		ThreadPoolManager poolCorrection = new ThreadPoolManager(numThreads, 100*numThreads);
 		int pathId = path.getPathId();
 		int indexNextActive = 0;
 		
@@ -377,7 +377,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 	private void correctRemainingReadProcess(Map<Integer,AssemblyPath> selectedPathsMap, ReadsAligner aligner, int id, QualifiedSequence seq, Map<Integer,List<CalledGenomicVariant>> selectedPathsCalledIndels, boolean chimeric) {
 		TimeRecorder recorder = new TimeRecorder();
 		List<ReadAlignment> alns = aligner.alignRead(new RawRead(seq.getName(), seq.getCharacters(), null));
-		if(id%100==0) log.info("Aligned remaining read "+id+". Memory (Mbp): "+CacheRegistry.usedMemory()+" time: "+recorder.getTimeSinceLastEvent()+" alns:"+alns);
+		//if(id%100==0) log.info("Aligned remaining read "+id+". Memory (Mbp): "+CacheRegistry.usedMemory()+" time: "+recorder.getTimeSinceLastEvent()+" alns:"+alns);
 		recorder.recordTime();
 		if(alns.size()==0) {
 			System.out.println("Unaligned read "+seq.getName()+" to consensus");
@@ -389,7 +389,7 @@ public class AlignmentBasedIndelErrorsCorrector {
 		List<CalledGenomicVariant> calledIndelsPath = selectedPathsCalledIndels.get(pathId);
 		String pathConsensus = selectedPathsMap.get(pathId).getConsensus();
 		correctRead(seq, aln, pathConsensus, calledIndelsPath, 0, chimeric);
-		if(id%100==0) log.info("Aligned and corrected read "+id+". Time error correction: "+recorder.getTimeSinceLastEvent());
+		//if(id%100==0) log.info("Aligned and corrected read "+id+". Time error correction: "+recorder.getTimeSinceLastEvent());
 	}
 	public static void main(String[] args) throws Exception {
 		AlignmentBasedIndelErrorsCorrector instance = new AlignmentBasedIndelErrorsCorrector();

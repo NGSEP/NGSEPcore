@@ -189,7 +189,7 @@ public class AssemblyPathReadsAligner {
 		long usedMemory = (runtime.totalMemory()-runtime.freeMemory())/1000000;
 		
 		
-		ThreadPoolManager poolAlign = new ThreadPoolManager(numThreads, Math.max(numThreads, 1000));
+		ThreadPoolManager poolAlign = new ThreadPoolManager(numThreads, Math.max(numThreads, 10000));
 		AssemblyVertex lastVertex = path.getVertexLeft();
 		for(int j = 0; j < n; j++) {
 			AssemblyEdge edge = edges.get(j);
