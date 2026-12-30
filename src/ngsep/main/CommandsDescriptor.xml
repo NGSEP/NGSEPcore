@@ -438,6 +438,9 @@ Minimum proportion from the maximum score of the edges of a sequence to keep an 
 <option id="s" type="BOOLEAN" attribute="simulated">
 Indicates if the reads were simulated using the NGSEP SingleReadsSimulator
 </option>
+<option id="t" type="STRING" attribute="targetSequence">
+Target reference sequence for comparison
+</option>
 </command>
 
 <command id="IndividualGenomeBuilder" class="ngsep.vcf.VCFIndividualGenomeBuilder" groupId="Reads" formerId="VCFIndividualGenomeBuilder">

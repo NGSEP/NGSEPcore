@@ -25,14 +25,17 @@ import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Logger;
 
 import ngsep.alignments.ReadAlignment;
 import ngsep.alignments.io.ReadAlignmentFileReader;
 import ngsep.assembly.io.AssemblyGraphFileHandler;
+import ngsep.genome.GenomicRegion;
 import ngsep.genome.GenomicRegionComparator;
 import ngsep.genome.ReferenceGenome;
 import ngsep.main.CommandsDescriptor;
@@ -71,6 +74,8 @@ public class AssemblyGraphStatistics {
 	private String layoutAlgorithm=LAYOUT_ALGORITHM_KRUSKAL_PATH;
 	private double minScoreProportionEdges = DEF_MIN_SCORE_PROPORTION_EDGES;
 	private boolean simulated = false;
+	private String targetSequence = null;
+	//private String targetSequence = "CP054687.1";
 	
 	//Statistics
 	private Distribution distLengthsLayoutReads = new Distribution(0,100000,2000);
@@ -235,7 +240,12 @@ public class AssemblyGraphStatistics {
 	public void setMinScoreProportionEdges(String value) {
 		this.setMinScoreProportionEdges((double) OptionValuesDecoder.decode(value, Double.class));
 	}
-	
+	public String getTargetSequence() {
+		return targetSequence;
+	}
+	public void setTargetSequence(String targetSequence) {
+		this.targetSequence = targetSequence;
+	}
 	public boolean isSimulated() {
 		return simulated;
 	}
@@ -269,15 +279,14 @@ public class AssemblyGraphStatistics {
 		out.println("Layout algorithm:"+ layoutAlgorithm);
 		if (genome!=null) out.println("Target genome for benchmark loaded from file: "+genome.getFilename());
 		if (alignmentsFile!=null) out.println("Alignments file for benchmark "+alignmentsFile);
+		if(targetSequence!=null) out.println("Target sequence for comparison: "+targetSequence);
 		out.println("Minimum score proportion (from the maximum score) to keep edges of a sequence: "+ minScoreProportionEdges);
 		log.info(os.toString());
 	}
 	private void run(String inputFile, String outputFile) throws IOException {
-		List<ReadAlignment> alignments = null;
+		List<LightReadAlignment> alignments = null;
 		log.info("Loading sequence names from: "+inputFile);
 		List<QualifiedSequence> sequences = AssemblyGraphFileHandler.loadSequenceNamesFromGraphFile(inputFile);
-		log.info("Loading graph from: "+inputFile);
-		AssemblyGraph graph = AssemblyGraphFileHandler.load(sequences, inputFile);
 		Map<String,Integer> seqIds = new HashMap<String, Integer>();
 		for(int i=0;i<sequences.size();i++) {
 			QualifiedSequence seq = sequences.get(i);
@@ -287,17 +296,21 @@ public class AssemblyGraphStatistics {
 				seqIds.put(seq.getName(), i);
 			}
 		}
+		log.info("Loading graph from: "+inputFile);
+		AssemblyGraph graph = AssemblyGraphFileHandler.load(sequences, inputFile);
 		if (alignmentsFile!=null) {
-			alignments = new ArrayList<ReadAlignment>();
+			alignments = new ArrayList<LightReadAlignment>();
 			try (ReadAlignmentFileReader reader = new ReadAlignmentFileReader(alignmentsFile)) {
 				log.info("Loading alignments from: "+alignmentsFile);
 				reader.setLoadMode(ReadAlignmentFileReader.LOAD_MODE_ALIGNMENT_NAME);
 				reader.setFilterFlags(ReadAlignment.FLAG_SECONDARY);
+				reader.setFilterFlags(ReadAlignment.FLAG_SUPPLEMENTARY);
 				Iterator<ReadAlignment> it = reader.iterator();
 				while (it.hasNext()) {
 					ReadAlignment aln = it.next();
 					if(aln.getReadLength()<Assembler.DEF_MIN_READ_LENGTH) continue;
 					if(aln.isReadUnmapped()) continue;
+					if(targetSequence!=null && !targetSequence.equals(aln.getSequenceName())) continue;
 					Integer idx = seqIds.get(aln.getReadName());
 					if(idx==null) {
 						log.warning("Aligned read: "+aln.getReadName()+" not found in graph");
@@ -321,7 +334,7 @@ public class AssemblyGraphStatistics {
 					String newReadName = aln.getSequenceName()+"_"+aln.getFirst()+"_"+(aln.isNegativeStrand()?1:0);
 					aln.setReadName(newReadName);
 					sequences.get(idx).setName(newReadName);
-					alignments.add(aln);
+					alignments.add(new LightReadAlignment(aln));
 				}
 				
 			}
@@ -332,6 +345,7 @@ public class AssemblyGraphStatistics {
 		log.info("Loaded "+alignments.size()+" alignments");
 		AssemblyGraph goldStandardGraph = null;
 		if(alignments!=null) goldStandardGraph = buildGoldStandardGraph(alignments, sequences);
+		if(targetSequence!=null) graph = filterGraph(graph,goldStandardGraph);
 		try (PrintStream out=new PrintStream(outputFile)) {
 			Distribution degreeDist = graph.getVertexDegreeDistribution ();
 			out.println("Vertex degree distribution");
@@ -381,10 +395,28 @@ public class AssemblyGraphStatistics {
 		}
 	}
 	
-	public List<ReadAlignment> buildAlignmentsFromSimulatedReads(List<QualifiedSequence> sequences) {
+	private AssemblyGraph filterGraph(AssemblyGraph graph, AssemblyGraph goldStandardGraph) {
+		Set<Integer> readIds = new HashSet<Integer>();
+		int n = goldStandardGraph.getNumSequences();
+		for(int i=0;i<n;i++) {
+			int e1 = goldStandardGraph.getEmbeddedBySequenceId(i).size();
+			int e2 = goldStandardGraph.getEmbeddedByHostId(i).size();
+			int e3 = goldStandardGraph.getEdgesBySequenceId(i).size();
+			if(e1+e2>0 || e3>2) {
+				readIds.add(i);
+				List<AssemblyEdge> edges = graph.getEdgesBySequenceId(i);
+				for(AssemblyEdge edge:edges) {
+					readIds.add(edge.getVertex1().getSequenceIndex());
+					readIds.add(edge.getVertex2().getSequenceIndex());
+				}
+			}
+		}
+		return graph.buildSubgraph(readIds);
+	}
+	public List<LightReadAlignment> buildAlignmentsFromSimulatedReads(List<QualifiedSequence> sequences) {
 		//Create true alignments of simulated reads to the target genome
 		QualifiedSequenceList seqNames = genome.getSequencesMetadata();
-		List<ReadAlignment> alignments = new ArrayList<>();
+		List<LightReadAlignment> alignments = new ArrayList<>();
 		List<String> readNames = new ArrayList<String>(sequences.size());
 		for(int i=0;i<sequences.size();i++) {
 			QualifiedSequence seq = sequences.get(i);
@@ -412,18 +444,18 @@ public class AssemblyGraphStatistics {
 			aln.setReadNumber(i);
 			aln.setReadName(readName);
 			aln.setCigarString(seq.getLength()+"M");
-			alignments.add(aln);
+			alignments.add(new LightReadAlignment(aln));
 		}
 		return alignments;
 	}
-	private AssemblyGraph buildGoldStandardGraph(List<ReadAlignment> alignments, List<QualifiedSequence> sequences) {
+	private AssemblyGraph buildGoldStandardGraph(List<LightReadAlignment> alignments, List<QualifiedSequence> sequences) {
 		log.info("Building gold standard graph from "+alignments.size()+" alignments on "+sequences.size()+" sequences");
 		AssemblyGraph graph = new AssemblyGraph(sequences);
 		//Sort by target genome location to calculate edges efficiently
 		GenomicRegionComparator comparator = new GenomicRegionComparator(genome.getSequencesMetadata());
 		Collections.sort(alignments, comparator);
 		for(int i=0;i<alignments.size();i++) {
-			ReadAlignment left = alignments.get(i);
+			LightReadAlignment left = alignments.get(i);
 			boolean debug = left.getReadNumber()==-1;
 			QualifiedSequence leftSeq = new QualifiedSequence(left.getReadName());
 			leftSeq.setLength(left.getReadLength());
@@ -432,7 +464,7 @@ public class AssemblyGraphStatistics {
 			if(debug) System.out.println("GoldStandardGraph. Left aln: "+left+" limits: "+leftStart+" "+leftEnd);
 			AssemblyVertex vertexLeft = graph.getVertex(left.getReadNumber(), left.isNegativeStrand());
 			for(int j=i+1;j<alignments.size();j++) {
-				ReadAlignment right = alignments.get(j);
+				LightReadAlignment right = alignments.get(j);
 				int cmp = comparator.compare(right, left);
 				if(debug) System.out.println("GoldStandardGraph. Next aln to compare: "+right+" cmp: "+cmp);
 				if(cmp>1) break;
@@ -511,7 +543,7 @@ public class AssemblyGraphStatistics {
 		AssemblyPath nextPath = null;
 		AssemblyVertex lastVertex = null;
 		for(int i=0;i<alignments.size();i++) {
-			ReadAlignment aln = alignments.get(i);
+			LightReadAlignment aln = alignments.get(i);
 			if(graph.isEmbedded(aln.getReadNumber())) continue;
 			if(!aln.getSequenceName().equals(lastSeqName)) {
 				if(nextPath!=null) graph.addPath(nextPath);
@@ -707,8 +739,8 @@ public class AssemblyGraphStatistics {
 		//Find path edge of this vertex
 		List<AssemblyEdge> gsEdges = goldStandardGraph.getEdges(gsVertex);
 		List<AssemblyEdge> testEdges = testGraph.getEdges(testVertex);
-		boolean debug = gsVertex.getSequenceIndex()==-1;
-		//boolean debug = gsVertex.getSequenceIndex()==22133 || gsVertex.getSequenceIndex()== 24385 || gsVertex.getSequenceIndex()==348469;
+		//boolean debug = gsVertex.getSequenceIndex()==-1;
+		boolean debug = gsVertex.getSequenceIndex()==515599 || gsVertex.getSequenceIndex()== 1277 || gsVertex.getSequenceIndex()==521326;
 		//boolean debug = gsVertex.getSequenceIndex()==14 || gsVertex.getSequenceIndex()==752 || gsVertex.getSequenceIndex()==245; 
 		if(debug) {
 			printEdgeList("Gold standard", gsVertex, gsEdges, goldStandardGraph, false, false, out);
@@ -1351,3 +1383,91 @@ public class AssemblyGraphStatistics {
 		
 	}
 }
+class LightReadAlignment implements GenomicRegion {
+
+	private int readNumber;
+	private String sequenceName;
+	private int first;
+	private int last;
+	private String readName;
+	private int readLength;
+	private int softClipStart=0;
+	private int softClipEnd=0;
+	private boolean negativeStrand;
+	
+	public LightReadAlignment(ReadAlignment aln) {
+		readNumber = aln.getReadNumber();
+		sequenceName = aln.getSequenceName();
+		first = aln.getFirst();
+		last = aln.getLast();
+		readName = aln.getReadName();
+		readLength = aln.getReadLength();
+		softClipStart = aln.getSoftClipStart();
+		softClipEnd = aln.getSoftClipEnd();
+		negativeStrand = aln.isNegativeStrand();
+	}
+	
+	public int getReadNumber() {
+		return readNumber;
+	}
+	
+	@Override
+	public String getSequenceName() {
+		return sequenceName;
+	}
+
+	@Override
+	public int getFirst() {
+		return first;
+	}
+
+	@Override
+	public int getLast() {
+		return last;
+	}
+
+	@Override
+	public int length() {
+		return last-first+1;
+	}
+
+	@Override
+	public boolean isPositiveStrand() {
+		return !negativeStrand;
+	}
+
+	@Override
+	public boolean isNegativeStrand() {
+		return negativeStrand;
+	}
+
+	public String getReadName() {
+		return readName;
+	}
+
+	public int getReadLength() {
+		return readLength;
+	}
+
+	public int getSoftClipStart() {
+		return softClipStart;
+	}
+
+	public int getSoftClipEnd() {
+		return softClipEnd;
+	}
+	
+	
+}
+
+
+
+
+
+
+
+
+
+
+
+
